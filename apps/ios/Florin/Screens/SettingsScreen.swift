@@ -67,6 +67,8 @@ struct SettingsScreen: View {
     @State private var showingMerchants = false
     @State private var showingFiling = false
     @State private var placesOn = LocalPlaces.enabled
+    @State private var paceOn = LocalPace.isShown
+    @State private var savingsCategory = LocalPace.savingsCategoryId
     @State private var showingTrash = false
     @State private var showingWalletGuide = false
     @State private var showingSyncLog = false
@@ -614,6 +616,47 @@ struct SettingsScreen: View {
      * behind, with a date it earned rather than a status light wired to
      * nothing.
      */
+    /*
+     * Quelle enveloppe est l'épargne — et seulement laquelle.
+     *
+     * Le montant n'est pas demandé ici : c'est celui que le Plan porte déjà
+     * sur cette enveloppe, mois par mois. Un second endroit où écrire la
+     * somme aurait fait deux objectifs d'épargne, qui divergent le premier
+     * mois où l'un des deux est modifié.
+     *
+     * Deviner sur le nom a été écarté : « Investments », « Épargne » et
+     * « PEA » sont ses mots à lui, et un renommage aurait alors changé
+     * l'objectif en silence.
+     */
+    private var savingsGoalRow: some View {
+        let categories = model.overview?.categories ?? []
+        let chosen = categories.first { $0.id == savingsCategory }
+        return Menu {
+            Button(t("v2.settings.savingsGoalNone", "Aucune")) {
+                savingsCategory = nil
+                LocalPace.setSavingsCategory(nil)
+                model.refresh()
+            }
+            ForEach(categories) { category in
+                Button(category.name) {
+                    savingsCategory = category.id
+                    LocalPace.setSavingsCategory(category.id)
+                    model.refresh()
+                }
+            }
+        } label: {
+            SettingsRow(
+                label: t("v2.settings.savingsGoal", "Enveloppe d'épargne"),
+                symbol: "target"
+            ) {
+                Text(chosen?.name ?? t("v2.settings.savingsGoalNone", "Aucune"))
+                    .font(.system(size: 15))
+                    .foregroundStyle(Florin.text3)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
     @ViewBuilder
     private var backupSection: some View {
         if model.base.scheme == "florin-local" {
@@ -1515,6 +1558,38 @@ struct SettingsScreen: View {
                     symbol: "tray.full",
                     action: { showingFiling = true }
                 )
+                Hairline()
+                savingsGoalRow
+                Hairline()
+                /*
+                 * L'interrupteur de la carte, et sa raison d'être.
+                 *
+                 * Un compteur d'achats est un jugement permanent posé en
+                 * haut de l'écran d'accueil. Il doit pouvoir s'éteindre
+                 * sans désinstaller, sinon c'est l'app entière qu'on évite
+                 * les mois où on sait déjà qu'on a dépassé.
+                 */
+                Toggle(isOn: Binding(
+                    get: { paceOn },
+                    set: { on in
+                        paceOn = on
+                        LocalPace.setShown(on)
+                        model.refresh()
+                    }
+                )) {
+                    HStack(spacing: 11) {
+                        Image(systemName: "number")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Florin.accent)
+                            .frame(width: 20)
+                        Text(t("v2.settings.pace", "Rythme d'achats"))
+                            .font(.system(size: 15.5))
+                            .foregroundStyle(Florin.text)
+                    }
+                }
+                .tint(Florin.control)
+                .padding(.horizontal, Florin.gutter)
+                .padding(.vertical, 11)
                 Hairline()
             }
             SettingsRow(

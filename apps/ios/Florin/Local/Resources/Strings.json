@@ -1039,7 +1039,16 @@
     "v2.places.lastVisit": "Last visit",
     "v2.places.average": "Average basket",
     "v2.places.identity": "Identity",
-    "v2.places.edit": "Edit the pin"
+    "v2.places.edit": "Edit the pin",
+    "v2.overview.pace": "Purchase pace",
+    "v2.overview.paceAffordable": "of {count} sustainable",
+    "v2.overview.paceOver": "{count} purchases too many at this pace",
+    "v2.overview.paceLeft": "{count} purchases left",
+    "v2.overview.paceSavings": "Savings",
+    "v2.overview.paceNoGoal": "No savings goal — set one in Settings",
+    "v2.settings.pace": "Purchase pace",
+    "v2.settings.savingsGoal": "Savings envelope",
+    "v2.settings.savingsGoalNone": "None"
   },
   "fr": {
     "v2.refund.lateOne": "1 remboursement en retard",
@@ -2081,7 +2090,16 @@
     "v2.places.lastVisit": "Dernière visite",
     "v2.places.average": "Panier moyen",
     "v2.places.identity": "Identité",
-    "v2.places.edit": "Modifier l'épingle"
+    "v2.places.edit": "Modifier l'épingle",
+    "v2.overview.pace": "Rythme d'achats",
+    "v2.overview.paceAffordable": "sur {count} tenables",
+    "v2.overview.paceOver": "{count} achats de trop à ce rythme",
+    "v2.overview.paceLeft": "encore {count} achats",
+    "v2.overview.paceSavings": "Épargne",
+    "v2.overview.paceNoGoal": "Aucun objectif d'épargne — réglez-le dans Réglages",
+    "v2.settings.pace": "Rythme d'achats",
+    "v2.settings.savingsGoal": "Enveloppe d'épargne",
+    "v2.settings.savingsGoalNone": "Aucune"
   },
   "nl": {
     "v2.refund.lateOne": "1 terugbetaling te laat",
@@ -3123,7 +3141,16 @@
     "v2.places.lastVisit": "Laatste bezoek",
     "v2.places.average": "Gemiddeld bedrag",
     "v2.places.identity": "Identiteit",
-    "v2.places.edit": "Speld bewerken"
+    "v2.places.edit": "Speld bewerken",
+    "v2.overview.pace": "Aankooptempo",
+    "v2.overview.paceAffordable": "van {count} haalbaar",
+    "v2.overview.paceOver": "{count} aankopen te veel in dit tempo",
+    "v2.overview.paceLeft": "nog {count} aankopen",
+    "v2.overview.paceSavings": "Sparen",
+    "v2.overview.paceNoGoal": "Geen spaardoel — stel er een in bij Instellingen",
+    "v2.settings.pace": "Aankooptempo",
+    "v2.settings.savingsGoal": "Spaarenveloppe",
+    "v2.settings.savingsGoalNone": "Geen"
   },
   "it": {
     "v2.refund.lateOne": "1 rimborso in ritardo",
@@ -4165,7 +4192,16 @@
     "v2.places.lastVisit": "Ultima visita",
     "v2.places.average": "Scontrino medio",
     "v2.places.identity": "Identità",
-    "v2.places.edit": "Modifica il segnaposto"
+    "v2.places.edit": "Modifica il segnaposto",
+    "v2.overview.pace": "Ritmo di acquisti",
+    "v2.overview.paceAffordable": "su {count} sostenibili",
+    "v2.overview.paceOver": "{count} acquisti di troppo a questo ritmo",
+    "v2.overview.paceLeft": "ancora {count} acquisti",
+    "v2.overview.paceSavings": "Risparmio",
+    "v2.overview.paceNoGoal": "Nessun obiettivo di risparmio — impostalo in Impostazioni",
+    "v2.settings.pace": "Ritmo di acquisti",
+    "v2.settings.savingsGoal": "Busta di risparmio",
+    "v2.settings.savingsGoalNone": "Nessuna"
   },
   "es": {
     "v2.refund.lateOne": "1 reembolso pendiente",
@@ -5207,7 +5243,16 @@
     "v2.places.lastVisit": "Última visita",
     "v2.places.average": "Cesta media",
     "v2.places.identity": "Identidad",
-    "v2.places.edit": "Editar el marcador"
+    "v2.places.edit": "Editar el marcador",
+    "v2.overview.pace": "Ritmo de compras",
+    "v2.overview.paceAffordable": "de {count} sostenibles",
+    "v2.overview.paceOver": "{count} compras de más a este ritmo",
+    "v2.overview.paceLeft": "quedan {count} compras",
+    "v2.overview.paceSavings": "Ahorro",
+    "v2.overview.paceNoGoal": "Sin objetivo de ahorro — defínelo en Ajustes",
+    "v2.settings.pace": "Ritmo de compras",
+    "v2.settings.savingsGoal": "Sobre de ahorro",
+    "v2.settings.savingsGoalNone": "Ninguna"
   },
   "ca": {
     "v2.refund.lateOne": "1 reemborsament pendent",
@@ -6249,7 +6294,16 @@
     "v2.places.lastVisit": "Darrera visita",
     "v2.places.average": "Cistella mitjana",
     "v2.places.identity": "Identitat",
-    "v2.places.edit": "Edita el marcador"
+    "v2.places.edit": "Edita el marcador",
+    "v2.overview.pace": "Ritme de compres",
+    "v2.overview.paceAffordable": "de {count} sostenibles",
+    "v2.overview.paceOver": "{count} compres de més a aquest ritme",
+    "v2.overview.paceLeft": "queden {count} compres",
+    "v2.overview.paceSavings": "Estalvi",
+    "v2.overview.paceNoGoal": "Sense objectiu d'estalvi — defineix-lo a Configuració",
+    "v2.settings.pace": "Ritme de compres",
+    "v2.settings.savingsGoal": "Sobre d'estalvi",
+    "v2.settings.savingsGoalNone": "Cap"
   },
   "de": {
     "v2.refund.lateOne": "1 Erstattung überfällig",
@@ -7291,7 +7345,16 @@
     "v2.places.lastVisit": "Letzter Besuch",
     "v2.places.average": "Durchschnittlicher Einkauf",
     "v2.places.identity": "Identität",
-    "v2.places.edit": "Markierung bearbeiten"
+    "v2.places.edit": "Markierung bearbeiten",
+    "v2.overview.pace": "Kauftempo",
+    "v2.overview.paceAffordable": "von {count} tragbar",
+    "v2.overview.paceOver": "{count} Käufe zu viel in diesem Tempo",
+    "v2.overview.paceLeft": "noch {count} Käufe",
+    "v2.overview.paceSavings": "Sparen",
+    "v2.overview.paceNoGoal": "Kein Sparziel — in den Einstellungen festlegen",
+    "v2.settings.pace": "Kauftempo",
+    "v2.settings.savingsGoal": "Sparumschlag",
+    "v2.settings.savingsGoalNone": "Keine"
   },
   "pt": {
     "v2.refund.lateOne": "1 reembolso em atraso",
@@ -8333,7 +8396,16 @@
     "v2.places.lastVisit": "Última visita",
     "v2.places.average": "Cesto médio",
     "v2.places.identity": "Identidade",
-    "v2.places.edit": "Editar o marcador"
+    "v2.places.edit": "Editar o marcador",
+    "v2.overview.pace": "Ritmo de compras",
+    "v2.overview.paceAffordable": "de {count} sustentáveis",
+    "v2.overview.paceOver": "{count} compras a mais a este ritmo",
+    "v2.overview.paceLeft": "faltam {count} compras",
+    "v2.overview.paceSavings": "Poupança",
+    "v2.overview.paceNoGoal": "Sem objetivo de poupança — defina-o nas Definições",
+    "v2.settings.pace": "Ritmo de compras",
+    "v2.settings.savingsGoal": "Envelope de poupança",
+    "v2.settings.savingsGoalNone": "Nenhuma"
   },
   "tr": {
     "v2.refund.lateOne": "1 geri ödeme gecikti",
@@ -9375,6 +9447,15 @@
     "v2.places.lastVisit": "Son ziyaret",
     "v2.places.average": "Ortalama sepet",
     "v2.places.identity": "Kimlik",
-    "v2.places.edit": "İğneyi düzenle"
+    "v2.places.edit": "İğneyi düzenle",
+    "v2.overview.pace": "Satın alma temposu",
+    "v2.overview.paceAffordable": "{count} sürdürülebilir üzerinden",
+    "v2.overview.paceOver": "Bu tempoda {count} fazla alışveriş",
+    "v2.overview.paceLeft": "{count} alışveriş kaldı",
+    "v2.overview.paceSavings": "Birikim",
+    "v2.overview.paceNoGoal": "Birikim hedefi yok — Ayarlar'dan belirleyin",
+    "v2.settings.pace": "Satın alma temposu",
+    "v2.settings.savingsGoal": "Birikim zarfı",
+    "v2.settings.savingsGoalNone": "Yok"
   }
 }

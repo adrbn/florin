@@ -22,6 +22,14 @@ struct Overview: Decodable, Sendable {
     /// Assets minus the debt *as it stood then*, not as it stands today.
     let netSeries: [PatrimonyPoint]?
     let leftToSpend: LeftToSpend
+    /*
+     * Le rythme d'achats du mois — voir `LocalPace`.
+     *
+     * Optionnel : le serveur ne le calcule pas. Absent, la carte ne
+     * s'affiche pas, plutôt que d'afficher un plafond à zéro là où
+     * personne n'a rien mesuré.
+     */
+    var purchasePace: PurchasePace?
     let burnThisMonth: Double
     let burnAvg6: Double
     let savings: SavingsRates
