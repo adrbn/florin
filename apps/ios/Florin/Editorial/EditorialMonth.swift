@@ -329,6 +329,97 @@ struct EdMonthSplit: View {
     }
 }
 
+// MARK: - Le rythme d'achats
+
+/*
+ * La même contrainte que la barre juste au-dessus, comptée en achats.
+ *
+ * L'arithmétique est dans `LocalPace` ; rien ne se calcule ici. Elle a sa
+ * place sous « Ce mois-ci » parce qu'elle répond à la question que la barre
+ * laisse ouverte : un reste à vivre ne se dépense pas en euros par jour, il
+ * se dépense en décisions, et c'est leur nombre qu'on arbitre à la caisse.
+ */
+struct EdPace: View {
+    let data: Overview
+    let pace: PurchasePace
+
+    var body: some View {
+        // La barre porte le plus grand des deux, pour que le dépassement
+        // ait de la place : sinon il n'y a rien à dessiner au-delà du plein.
+        let span = max(Double(pace.affordable), Double(pace.made), 1)
+        let kept = Double(min(pace.made, pace.affordable))
+        let over = Double(max(0, pace.made - pace.affordable))
+
+        return VStack(alignment: .leading, spacing: 14) {
+            EdSection(
+                text: data.t("v2.overview.pace", "Rythme d'achats"),
+                trailing: data.t("v2.overview.paceAffordable", "sur {count} tenables",
+                                 ["count": pace.affordable])
+            )
+            EdParts(
+                parts: [
+                    .init(value: kept, tone: Florin.text),
+                    .init(value: over, tone: Florin.negative),
+                ],
+                total: span
+            )
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(pace.made)")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(pace.over ? Florin.negative : Florin.text)
+                        .monospacedDigit()
+                    Text(
+                        pace.over
+                            ? data.t("v2.overview.paceOver",
+                                     "{count} achats de trop à ce rythme",
+                                     ["count": -pace.remaining])
+                            : data.t("v2.overview.paceLeft", "encore {count} achats",
+                                     ["count": pace.remaining])
+                    )
+                    .font(.system(size: 13))
+                    .foregroundStyle(pace.over ? Florin.negative : Florin.text2)
+                    Spacer(minLength: 0)
+                }
+                if pace.hasTarget {
+                    EdRule()
+                    HStack {
+                        Text(data.t("v2.overview.paceSavings", "Épargne"))
+                            .font(.system(size: 13))
+                            .foregroundStyle(Florin.text2)
+                        Spacer(minLength: 0)
+                        Text(
+                            money(pace.savedSoFar) + " / " + money(pace.savingsTarget)
+                        )
+                        .font(.system(size: 13))
+                        .foregroundStyle(
+                            pace.savedSoFar >= pace.savingsTarget ? Florin.text : Florin.negative
+                        )
+                        .monospacedDigit()
+                    }
+                } else {
+                    /*
+                     * Sans objectif, le plafond ne vaut que l'équilibre.
+                     *
+                     * Le dire, plutôt que laisser lire « tenable » comme
+                     * « compatible avec mon épargne » : à zéro d'objectif,
+                     * c'est seulement « sans finir à découvert ».
+                     */
+                    Text(data.t("v2.overview.paceNoGoal",
+                                "Aucun objectif d'épargne — réglez-le dans Réglages"))
+                        .font(.system(size: 13))
+                        .foregroundStyle(Florin.text3)
+                }
+            }
+            .hiddenWhenPrivate()
+        }
+    }
+
+    private func money(_ value: Double) -> String {
+        Money.string(value, locale: data.localeTag, currency: data.currency, decimals: false)
+    }
+}
+
 // MARK: - La fin du mois
 
 /// Ce qu'il restera, et ce qu'il reste par jour.
