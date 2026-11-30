@@ -8277,14 +8277,25 @@ struct AnnouncedNotBookedTests {
         try move(store, cash, -600, payee: "Loyer", on: dayString(daysAgo: 45))
     }
 
-    /// Une paie le 1er, des dépenses qui la mangent : le relevé monte d'un coup
-    /// puis redescend, et le dernier point dépend du jour qu'on est.
+    /*
+     * Une paie le 1er, des dépenses qui la mangent : le relevé monte d'un coup
+     * puis redescend, et le dernier point dépend du jour qu'on est.
+     *
+     * La paie ne doit PAS être mangée jusqu'au dernier euro. Les dents
+     * étaient posées tous les 30 jours et pesées, elles, par mois civil :
+     * selon la date du jour un mois attrapait quatre courses ou trois, et le
+     * mois où il en attrapait exactement quatre valait zéro net — or une
+     * prévision à pente nulle ne rend aucun point et les deux tests
+     * tombaient, quelques jours par an, sans que rien ait changé dans le
+     * code. Une paie qui laisse deux cents euros donne une pente que le
+     * calendrier ne peut pas annuler.
+     */
     private func sawtooth(_ store: LocalStore, _ cash: String) throws {
         for month in 0..<5 {
             try move(store, cash, 2_000, payee: "Paie", on: dayString(daysAgo: month * 30 + 28))
             for week in 0..<4 {
                 try move(
-                    store, cash, -500, payee: "Courses",
+                    store, cash, -450, payee: "Courses",
                     on: dayString(daysAgo: month * 30 + 28 - week * 7 - 1)
                 )
             }
