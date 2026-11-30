@@ -575,7 +575,12 @@ struct TransactionRowView: View {
                  * review state made it read as spent.
                  */
                 if tx.isPending, !hideUpcomingChip {
-                    Text(t("v2.activity.pending", "En attente"))
+                    // « Attendue » plutôt qu'« en attente » pour une rentrée
+                    // assise dans sa journée : c'est la seule que le total du
+                    // jour ne compte pas. Voir `Transaction.isAwaited`.
+                    Text(tx.isAwaited
+                         ? t("v2.activity.awaited", "Attendu")
+                         : t("v2.activity.pending", "En attente"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Florin.accent)
                         .padding(.horizontal, 6)

@@ -2130,6 +2130,31 @@ struct AnnouncedTests {
     func announcedTodayIsToCome() {
         #expect(row("FR76 1234 5678 9012 3456 7890 123 DUPONT", on: today).isToCome(among: mine))
     }
+
+    /*
+     * Mais elle s'assied quand même dans sa journée.
+     *
+     * Hors du total, oui ; hors de l'écran, non. On saisit un remboursement
+     * daté d'aujourd'hui et il disparaissait de la journée où on venait de
+     * l'écrire, pendant que la dépense qu'il rembourse, en attente elle
+     * aussi, s'affichait et se comptait.
+     */
+    @Test("an incoming amount awaited today keeps its day")
+    func awaitedCreditKeepsItsDay() {
+        #expect(row("Boutique", on: today, pending: true, amount: 89.64).isAwaited)
+        // Une sortie en attente n'a jamais eu besoin de cette mention : elle
+        // est comptée, c'est son total qui le dit.
+        #expect(!row("Boutique", on: today, pending: true, amount: -24).isAwaited)
+        // Comptabilisée, il n'y a plus rien à attendre.
+        #expect(!row("Boutique", on: today, pending: false, amount: 89.64).isAwaited)
+    }
+
+    /// Une date encore devant n'a pas de journée où s'asseoir : l'ouvrir
+    /// mettrait un « 1er janvier 2099 » au-dessus d'aujourd'hui.
+    @Test("an incoming amount dated ahead stays folded away")
+    func awaitedTomorrowStaysFolded() {
+        #expect(!row("Boutique", on: "2099-01-01", pending: true, amount: 89.64).isAwaited)
+    }
 }
 
 // MARK: - Ce qu'une ligne dit sous son nom

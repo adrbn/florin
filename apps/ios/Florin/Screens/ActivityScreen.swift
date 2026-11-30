@@ -1364,7 +1364,7 @@ struct TransactionList<Banner: View>: View {
         // prélèvement de demain ici ouvrirait un « DEMAIN » en tête de liste.
         // Le reste du pli — les cartes présentées, datées d'aujourd'hui ou
         // d'hier — appartient à sa journée et y est compté.
-        let announced = Set(upcoming.filter(\.isToCome).map(\.id))
+        let announced = Set(upcoming.filter { $0.isToCome && !$0.isAwaited }.map(\.id))
             .union(instalments.map(\.id))
         for tx in model.rows
         where !(pinned.contains(tx.id) && !model.filter.needsReview)

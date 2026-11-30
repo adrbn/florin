@@ -272,7 +272,8 @@ final class ActivityModel: ObservableObject {
         pending = filter.needsReview
             ? [] : rows.filter { $0.needsReview && !$0.isUpcoming }
 
-        var announced = Set(upcoming.lazy.filter(\.isToCome).map(\.id))
+        // Une rentrée attendue, elle, garde sa journée : voir `isAwaited`.
+        var announced = Set(upcoming.lazy.filter { $0.isToCome && !$0.isAwaited }.map(\.id))
         announced.formUnion(instalments.lazy.map(\.id))
         announced.formUnion(pending.lazy.map(\.id))
 

@@ -547,6 +547,27 @@ struct Transaction: Decodable, Sendable, Identifiable {
     }
 
     /*
+     * Attendue, et pourtant datée d'une journée qui existe.
+     *
+     * Une rentrée en prévision ne compte pas : rien n'a été reçu, et la
+     * journée mentirait. Mais la faire disparaître de sa journée ment aussi,
+     * à sa façon — on saisit un remboursement daté d'aujourd'hui et il
+     * s'évapore de l'écran où on vient de l'écrire, pendant que la dépense
+     * qu'il rembourse, elle, s'affiche et se compte.
+     *
+     * Elle s'assied donc dans sa journée, en gris, dite « attendue », et
+     * HORS du total : ce qui est là se lit, ce qui n'est pas arrivé ne
+     * s'additionne pas. Une date encore devant n'a pas de journée où
+     * s'asseoir — ce serait ouvrir un « 12 décembre » au-dessus
+     * d'aujourd'hui — donc celle-là reste dans son pli.
+     */
+    var isAwaited: Bool {
+        guard isPending, amount > 0 else { return false }
+        let calendar = Calendar(identifier: .gregorian)
+        return calendar.startOfDay(for: day) <= calendar.startOfDay(for: Date())
+    }
+
+    /*
      * Four shapes, one date.
      *
      * The server sends ISO-8601; SQLite's own `datetime('now')` writes

@@ -576,7 +576,9 @@ struct EditorialActivity: View {
     /// Le total d'une journée, en pied, dans la colonne des montants.
     @ViewBuilder
     private func dayTotal(_ list: [Transaction]) -> some View {
-        let net = list.reduce(0) { $0 + $1.amount }
+        // Ce qui est attendu se lit dans la journée sans s'y additionner :
+        // la ligne est là, l'argent non. Voir `Transaction.isAwaited`.
+        let net = list.reduce(0) { $0 + ($1.isAwaited ? 0 : $1.amount) }
         EdRule()
         HStack(spacing: 12) {
             Text(t("v2.activity.dayTotal", "Total du jour"))
@@ -1247,7 +1249,8 @@ struct EditorialActivity: View {
                 text: Money.string(
                     tx.amount, locale: locale, currency: currency, signed: true
                 ),
-                tone: EdMoney.tone(tx.amount)
+                // Le vert dit « reçu ». Tant que ça ne l'est pas, le gris.
+                tone: tx.isAwaited ? Florin.text3 : EdMoney.tone(tx.amount)
             )
         }
         .frame(minHeight: 62)
@@ -1279,6 +1282,10 @@ struct EditorialActivity: View {
         }
         if tx.isTransfer { return t("v2.activity.transfer", "Virement interne") }
         let category = tx.categoryName ?? tx.accountName
+        // « Attendue » plutôt qu'« en attente » : les deux sont annoncées,
+        // mais celle-ci est la seule que le total du jour ne compte pas, et
+        // une journée dont la somme ne fait pas ses lignes doit le dire.
+        if tx.isAwaited { return category + " · " + t("v2.activity.awaited", "Attendu") }
         return tx.isPending
             ? category + " · " + t("v2.activity.pending", "En attente")
             : category
