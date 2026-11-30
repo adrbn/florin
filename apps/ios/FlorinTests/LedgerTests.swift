@@ -1760,6 +1760,118 @@ struct CorrectedBankRowTests {
         #expect(try BankingSync.collapseSettledDuplicates(store: store) == 1)
         #expect(try read(store, booked, "payee") == "SARL LE COMPTOIR")
     }
+
+    /// Une ligne écrite à la main : une prévision, un revenu noté d'avance.
+    @discardableResult
+    private func planned(
+        _ store: LocalStore, on account: String, amount: Double, label: String,
+        day: String, category: String? = nil
+    ) throws -> String {
+        let id = UUID().uuidString
+        try store.database.run(
+            """
+            INSERT INTO transactions
+                (id, account_id, occurred_at, amount, currency, payee, normalized_payee,
+                 source, status, needs_review, is_pending, category_id)
+            VALUES (?, ?, ?, ?, 'EUR', ?, ?, 'manual', 'cleared', 0, 0, ?)
+            """,
+            [
+                .text(id), .text(account), .text("\(day)T00:00:00Z"), .real(amount),
+                .text(label), .text(LocalLedger.normalize(label)),
+                category.map { SQLiteValue.text($0) } ?? .null,
+            ]
+        )
+        return id
+    }
+
+    /*
+     * Le centime que la banque retient.
+     *
+     * Un revenu noté 7,30 d'après le service qui paie, crédité 7,29 par la
+     * banque : le montant était exigé à l'identique, donc l'arrivée n'avait
+     * aucun candidat et s'écrivait à côté. Corriger le montant après coup ne
+     * rejoue rien — la clé bancaire existe, la recherche est court-circuitée.
+     */
+    @Test("a credit a cent short of the figure written by hand lands on it")
+    func adoptsDespiteOneCent() throws {
+        let (store, account, category) = try ledger()
+        let id = try planned(
+            store, on: account, amount: 7.30, label: "PayPal", day: "2026-09-20",
+            category: category
+        )
+
+        var adopted: Set<String> = []
+        var repeats: [String: Int] = [:]
+        let written = try BankingSync.insert(
+            booking(
+                reference: "TRX-7", amount: 7.29, day: "2026-09-20", label: "PAYPAL EUROPE"
+            ),
+            store: store, accountId: account, uid: "uid", adopted: &adopted, repeats: &repeats
+        )
+
+        #expect(!written)
+        #expect(live(store, on: account) == 1)
+        #expect(try read(store, id, "payee") == "PayPal")
+        #expect(try read(store, id, "category_id") == category)
+        #expect(try read(store, id, "external_id") == "uid:TRX-7")
+        // Et c'est le chiffre de la banque qui fait foi.
+        let amount = try store.database.scalar(
+            "SELECT amount FROM transactions WHERE id = ?", [.text(id)]
+        )?.double
+        #expect(amount == 7.29)
+    }
+
+    /// Et le libellé du rail, la veille, ne contredit pas un nom écrit à la main.
+    @Test("a credit the bank has not named yet still lands on the row that named it")
+    func adoptsAcrossADayWhenTheLabelSaysNothing() throws {
+        let (store, account, category) = try ledger()
+        let id = try planned(
+            store, on: account, amount: 7.30, label: "PayPal", day: "2026-09-20",
+            category: category
+        )
+
+        var adopted: Set<String> = []
+        var repeats: [String: Int] = [:]
+        let written = try BankingSync.insert(
+            booking(
+                reference: "TRX-8", amount: 7.29, day: "2026-09-21",
+                label: "VIREMENT INSTANTANE CREDIT"
+            ),
+            store: store, accountId: account, uid: "uid", adopted: &adopted, repeats: &repeats
+        )
+
+        #expect(!written)
+        #expect(live(store, on: account) == 1)
+        #expect(try read(store, id, "payee") == "PayPal")
+        #expect(try read(store, id, "category_id") == category)
+    }
+
+    /*
+     * Mais la banque n'arrondit pas ses propres chiffres deux fois.
+     *
+     * Le jeu d'un centime ne vaut que contre un montant écrit par une main ou
+     * par une prévision. Deux lignes bancaires à un centime l'une de l'autre
+     * sont deux opérations, et le rester est la raison d'être de la garde.
+     */
+    @Test("two bank rows a cent apart stay two rows")
+    func keepsTwoBankRowsACentApart() throws {
+        let (store, account, _) = try ledger()
+        try announced(
+            store, on: account, amount: -7.30, label: "CHEZ ROSA", day: "2026-09-20",
+            key: "uid:TRX-1"
+        )
+
+        var adopted: Set<String> = []
+        var repeats: [String: Int] = [:]
+        let written = try BankingSync.insert(
+            booking(reference: "TRX-2", amount: -7.29, day: "2026-09-20", label: "CHEZ ROSA"),
+            store: store, accountId: account, uid: "uid", adopted: &adopted, repeats: &repeats
+        )
+
+        #expect(written)
+        #expect(live(store, on: account) == 2)
+    }
+
 }
 // MARK: - Naming merchants
 

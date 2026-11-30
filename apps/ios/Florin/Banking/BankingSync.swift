@@ -702,7 +702,26 @@ enum BankingSync {
             FROM transactions
             WHERE account_id = ? AND deleted_at IS NULL
               AND abs(julianday(substr(occurred_at, 1, 10)) - julianday(?)) <= 1
-              AND abs(amount - ?) < 0.005
+              /*
+               * Le centime que la banque retient, et l'annonce qui l'ignorait.
+               *
+               * Le montant était exigé à l'identique, alors que le commentaire
+               * de l'adoption dit le contraire deux écrans plus bas : une
+               * autorisation devient une écriture « parfois sous un autre
+               * montant ». Un revenu noté 7,30 d'après le relevé du service
+               * qui paie, crédité 7,29 par la banque, n'avait donc aucun
+               * candidat : l'arrivée s'est écrite à côté, et corriger le
+               * montant après coup ne rejoue rien — la clé existe, la
+               * recherche est court-circuitée pour toujours.
+               *
+               * Un centime de jeu, et seulement quand le montant déjà là
+               * n'est pas celui de la banque : il vient d'une main ou d'une
+               * prévision, et la banque le remplace. Deux lignes bancaires à
+               * un centime l'une de l'autre restent deux opérations — la
+               * banque n'arrondit pas ses propres chiffres deux fois.
+               */
+              AND (abs(amount - ?) < 0.005
+                   OR (source <> 'enable_banking' AND abs(amount - ?) < 0.015))
               /*
                * Except a card payment recorded at the till.
                *
@@ -736,6 +755,7 @@ enum BankingSync {
                 .text(bookedDay),
                 .text(accountId),
                 .text(bookedDay),
+                .real(transaction.signedAmount),
                 .real(transaction.signedAmount),
             ]
         )
@@ -785,6 +805,19 @@ enum BankingSync {
              */
             if LocalLedger.saysNothing(bankWord(row)),
                !LocalLedger.saysNothing(transaction.counterparty) { return true }
+            /*
+             * Et dans l'autre sens aussi, car l'adoption n'écrit pas le nom.
+             *
+             * La raison donnée plus haut pour n'aller que dans un sens — une
+             * annonce muette écraserait le nom de la ligne détaillée — n'est
+             * pas vraie de ce code : l'adoption écrit `bank_payee`, jamais
+             * `payee`. Un libellé qui ne dit rien ne contredit rien, de quel
+             * côté qu'il tombe. « VIREMENT INSTANTANE CREDIT » arrivant la
+             * veille d'un revenu déjà nommé à la main restait donc une
+             * étrangère, et le revenu était compté deux fois.
+             */
+            if LocalLedger.saysNothing(transaction.counterparty),
+               !LocalLedger.saysNothing(bankWord(row)) { return true }
             let payee = LocalLedger.normalize(bankWord(row))
             guard !needle.isEmpty, !payee.isEmpty else { return false }
             return payee.contains(needle) || needle.contains(payee)
