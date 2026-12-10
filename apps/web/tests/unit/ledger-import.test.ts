@@ -4,6 +4,8 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { PGlite } from '@electric-sql/pglite'
 import { importLedgerMutation } from '@florin/db-pg'
+import type { SQL } from 'drizzle-orm'
+import { PgDialect } from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/pglite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { NotALedgerError, readIosLedger } from '@/server/import/read-ios-ledger'
@@ -240,5 +242,46 @@ describe('toPgText', () => {
   it('refuses what it cannot convert', () => {
     expect(() => toPgText('soon', 'timestamptz')).toThrow()
     expect(() => toPgText('not-an-id', 'uuid')).toThrow()
+  })
+})
+
+describe('parameters sent to the driver', () => {
+  // postgres-js asks the server each parameter's type, then serialises it
+  // itself: a bool gets `x === true ? 't' : 'f'`, so the text 'true' became
+  // false and every flag of an import landed off. PGlite does not do this,
+  // hence the look at the SQL rather than at a round trip.
+  it('casts every value through text', async () => {
+    const dialect = new PgDialect()
+    const sent: string[] = []
+    const fake = {
+      execute: async (query: SQL) => {
+        const { sql: text } = dialect.sqlToQuery(query)
+        if (text.includes('information_schema')) {
+          return [
+            { table_name: 'accounts', column_name: 'id', udt_name: 'uuid' },
+            { table_name: 'accounts', column_name: 'is_active', udt_name: 'bool' },
+            { table_name: 'accounts', column_name: 'current_balance', udt_name: 'numeric' },
+            { table_name: 'accounts', column_name: 'updated_at', udt_name: 'timestamptz' },
+          ]
+        }
+        if (text.includes('pg_enum')) return []
+        sent.push(text)
+        return []
+      },
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(fake),
+    }
+    await importLedgerMutation(
+      fake as never,
+      {
+        accounts: [
+          { id: ACC, is_active: 1, current_balance: 1.5, updated_at: '2026-01-01 00:00:00' },
+        ],
+      },
+      true,
+    )
+    expect(sent).toHaveLength(1)
+    const casts = [...sent[0].matchAll(/\$\d+::(\w+)/g)].map((m) => m[1])
+    expect(casts.length).toBeGreaterThan(0)
+    expect(casts.every((c) => c === 'text' || c === 'uuid')).toBe(true)
   })
 })

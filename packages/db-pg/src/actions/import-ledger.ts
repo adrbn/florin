@@ -270,7 +270,10 @@ function buildUpsert(
       values.push(sql`(SELECT ${ident(name)} FROM ${ident(table)} WHERE id = ${id}::uuid)`)
       continue
     }
-    const cast = sql`${text}::${ident(column.udt)}`
+    // `::text` first: cast straight to the column type and postgres-js
+    // learns the parameter is (say) a bool, then serialises it with its own
+    // `x === true ? 't' : 'f'` — the string 'true' lands as false.
+    const cast = sql`${text}::text::${ident(column.udt)}`
     const parent = UNCARRIED_REFS[name]
     values.push(parent ? sql`(SELECT id FROM ${ident(parent)} WHERE id = ${cast})` : cast)
   }
