@@ -3213,6 +3213,75 @@ struct WalletPaymentTests {
     }
 
     /*
+     * Un virement instantané est booké sous un libellé qui ne nomme personne.
+     *
+     * « VIREMENT INSTANTANE DEBIT » : ni nom, ni référence. La passe des noms
+     * ne peut rien en faire — il n'y a rien à quoi être d'accord — et la passe
+     * aveugle refusait le deuxième jour, alors qu'un Wero envoyé le 13 est
+     * booké le 16. La tape restait donc à côté du débit, et il fallait
+     * retaper le nom sur la ligne de la banque à chaque envoi.
+     */
+    @Test("une tape attend le virement instantané dont le libellé ne dit rien")
+    func settlesOntoAMuteInstantTransfer() throws {
+        let (store, checking, _) = try ledger()
+        try LocalWallet.record(
+            store: store, amountText: "10,00", merchant: "Zoé",
+            card: nil, accountId: checking, on: day("2026-09-13")
+        )
+        let mute = try bankRow(
+            store, checking, "2026-09-16", -10, label: "VIREMENT INSTANTANE DEBIT"
+        )
+
+        #expect(try LocalWallet.settle(store: store) == 1)
+        #expect(try store.database.scalar(
+            "SELECT merge_suggested_tx_id FROM transactions WHERE source = ?",
+            [.text(LocalWallet.source)]
+        )?.string == mute)
+        /*
+         * Et le nom se pose sur LA LIGNE, pas sur une clé de marchand :
+         * « virement instantane debit » n'en fait pas une, et en faire une
+         * rebaptiserait tous les virements instantanés du grand livre.
+         */
+        #expect(try store.database.scalar(
+            "SELECT payee FROM transactions WHERE id = ?", [.text(mute)]
+        )?.string == "Zoé")
+    }
+
+    /*
+     * Et « muet » ne veut pas dire « virement ».
+     *
+     * Premier correctif écrit pour le cas du dessus : élargir à sept jours
+     * tout libellé que `saysNothing` trouve muet. Rejeu sur le grand livre
+     * réel : treize lignes bancaires sur six cent huit sont muettes, et DIX
+     * sont des achats par carte dont l'enseigne est trop courte pour compter
+     * comme un mot — « ACHAT CB TAC SRL », « ACHAT CB BAR 12 ».
+     * La banque les date du jour de l'achat : la journée leur
+     * suffit, et leur accorder une semaine fait prendre à une tape le débit
+     * d'un autre achat, six jours plus loin, sans que rien ne se voie.
+     *
+     * Ce test est ce qui tient la distinction. Le même montant, le même
+     * écart de trois jours que le virement muet qui, lui, doit passer.
+     */
+    @Test("un achat par carte au libellé muet garde sa journée")
+    func leavesAMuteCardRowAlone() throws {
+        let (store, checking, _) = try ledger()
+        try LocalWallet.record(
+            store: store, amountText: "10,00", merchant: "Tac Srl",
+            card: nil, accountId: checking, on: day("2026-09-13")
+        )
+        _ = try bankRow(
+            store, checking, "2026-09-16", -10,
+            label: "ACHAT CB TAC SRL        16.09.26 EUR         10,00 CARTE NUMERO"
+        )
+
+        #expect(LocalWallet.isMuteTransfer("VIREMENT INSTANTANE DEBIT"))
+        #expect(!LocalWallet.isMuteTransfer(
+            "ACHAT CB TAC SRL        16.09.26 EUR         10,00 CARTE NUMERO"
+        ))
+        #expect(try LocalWallet.settle(store: store) == 0)
+    }
+
+    /*
      * A tap an earlier sync adopted is put back as settling would have left
      * it: booked, under the bank's own label.
      */

@@ -615,7 +615,8 @@ enum LocalWallet {
                         guard namesAgree(tap, candidate.string("normalized_payee") ?? "")
                         else { continue }
                     } else if drift > 1, !forecast,
-                              !KnownMerchants.namesARail(candidate.string("payee") ?? "") {
+                              !KnownMerchants.namesARail(candidate.string("payee") ?? ""),
+                              !isMuteTransfer(candidate.string("payee") ?? "") {
                         /*
                          * L'encaisseur débite quand il veut, et sous son nom.
                          *
@@ -636,6 +637,36 @@ enum LocalWallet {
                          * les autres, sans nom pour corroborer, le même
                          * montant quelques jours plus tard reste un autre
                          * café.
+                         *
+                         * Et un VIREMENT dont le libellé ne dit rien.
+                         *
+                         * « VIREMENT INSTANTANE DEBIT » : ni nom, ni
+                         * référence, rien à quoi un nom pourrait être
+                         * d'accord. Un Wero noté à la seconde où on l'envoie
+                         * est booké un à trois jours plus tard sous ce
+                         * libellé-là — donc la passe des noms ne peut pas le
+                         * prendre, et la passe aveugle le refusait au
+                         * deuxième jour. La tape et le débit restaient côte à
+                         * côte, et il fallait retaper le nom sur la ligne, à
+                         * chaque envoi.
+                         *
+                         * `BankingSync` a déjà écrit cette leçon pour
+                         * l'adoption — un libellé qui ne dit rien ne
+                         * contredit rien — mais ce chemin-ci n'en savait
+                         * rien : les tapes sont exclues de l'adoption
+                         * exprès, c'est ici qu'elles se règlent.
+                         *
+                         * « Muet » tout court ne suffit PAS, et c'est tout
+                         * l'objet de `isMuteTransfer`. Mesuré sur un grand
+                         * livre réel : treize lignes bancaires sur six cent
+                         * huit sont muettes au sens de `saysNothing`, et dix
+                         * d'entre elles sont des achats par carte dont
+                         * l'enseigne est trop courte ou abrégée pour compter
+                         * comme un mot — « ACHAT CB TAC SRL », « ACHAT CB
+                         * BAR 12 ». Les élargir à sept jours, c'était
+                         * rouvrir exactement la faute décrite plus haut, sur
+                         * dix lignes au lieu d'une. Seules les trois qui
+                         * disent « virement » sans dire « achat » passent.
                          */
                         continue
                     }
@@ -1133,6 +1164,25 @@ enum LocalWallet {
             """,
             [.text(display), .text(LocalLedger.normalize(display)), .text(id)]
         )
+    }
+
+    /*
+     * Un virement que la banque publie sans dire de qui ni vers qui.
+     *
+     * Deux conditions, et la seconde est celle qui compte. Le libellé ne doit
+     * rien dire — `saysNothing`, les mots du rail et rien d'autre — ET il doit
+     * dire « virement ». Sans ce second mot, la famille ramasse les achats par
+     * carte dont l'enseigne ne compte pas comme un mot (trois lettres, un
+     * point, une abréviation) : ceux-là sont datés du jour de l'achat par la
+     * banque, donc la journée leur suffit, et leur accorder une semaine fait
+     * prendre à une tape le débit de quelqu'un d'autre. « achat » ou « carte »
+     * au libellé disqualifie donc, même muet.
+     */
+    static func isMuteTransfer(_ label: String) -> Bool {
+        guard LocalLedger.saysNothing(label) else { return false }
+        let words = Set(LocalLedger.normalize(label).split(separator: " "))
+        return words.contains("virement")
+            && words.isDisjoint(with: ["achat", "carte"])
     }
 
     private static func isAlreadySettling(_ store: LocalStore, _ bankId: String) -> Bool {
