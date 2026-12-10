@@ -288,8 +288,16 @@ function buildUpsert(
     updatable.map((n) => sql`${ident(n)} = EXCLUDED.${ident(n)}`),
     sql`, `,
   )
+  // The phone deletes a row by stamping `deleted_at` without touching
+  // `updated_at`: a deletion is an edit too, so each side counts its latest
+  // of the two (GREATEST skips NULLs).
+  const t = ident(table)
+  const latest = (side: SQL) =>
+    target.has('deleted_at') && names.includes('deleted_at')
+      ? sql`GREATEST(${side}.updated_at, ${side}.deleted_at)`
+      : sql`${side}.updated_at`
   return sql`${insert}
     ON CONFLICT (id) DO UPDATE SET ${set}
-    WHERE ${ident(table)}.updated_at IS NULL OR ${ident(table)}.updated_at < EXCLUDED.updated_at
+    WHERE ${t}.updated_at IS NULL OR ${latest(t)} < ${latest(sql.raw('EXCLUDED'))}
     RETURNING (xmax = 0) AS inserted`
 }

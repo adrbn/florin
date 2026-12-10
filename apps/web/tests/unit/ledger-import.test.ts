@@ -18,6 +18,7 @@ const TX_EDITED = '44444444-4444-4444-8444-444444444444'
 const TX_NEW = '55555555-5555-4555-8555-555555555555'
 const TX_CLASH = '66666666-6666-4666-8666-666666666666'
 const CAT = '77777777-7777-4777-8777-777777777777'
+const TX_GONE = '99999999-9999-4999-8999-999999999999'
 
 const SERVER_SCHEMA = `
   CREATE TYPE sync_provider AS ENUM ('enable_banking', 'manual');
@@ -42,7 +43,8 @@ const SERVER_SCHEMA = `
   INSERT INTO transactions (id, account_id, occurred_at, amount, payee, source, external_id, updated_at) VALUES
     ('${TX_OLD}', '${ACC}', '2026-01-02', -10, 'Server wins', 'manual', NULL, '2026-03-01T00:00:00Z'),
     ('${TX_EDITED}', '${ACC}', '2026-01-03', -20, 'Before', 'enable_banking', 'ref-1', '2026-01-03T00:00:00Z'),
-    ('${TX_CLASH}', '${ACC}', '2026-01-04', -5, 'Holds ref-2', 'enable_banking', 'ref-2', '2026-01-04T00:00:00Z');
+    ('${TX_CLASH}', '${ACC}', '2026-01-04', -5, 'Holds ref-2', 'enable_banking', 'ref-2', '2026-01-04T00:00:00Z'),
+    ('${TX_GONE}', '${ACC}', '2026-01-05', -3, 'Deleted on phone', 'manual', NULL, '2026-01-05T00:00:00Z');
 `
 
 /** An export as the phone writes it: upper-case ids, its own labels, SQLite types. */
@@ -133,6 +135,22 @@ function writePhoneExport(file: string) {
     '2026-02-06 00:00:00',
     null,
   )
+  // Deleted on the phone, which stamps deleted_at and leaves updated_at as it was.
+  tx.run(
+    TX_GONE.toUpperCase(),
+    ACC.toUpperCase(),
+    null,
+    '2026-01-05T00:00:00Z',
+    -3,
+    'Deleted on phone',
+    'manual',
+    null,
+    null,
+    '2026-02-20 10:00:00',
+    '2026-01-05 00:00:00',
+    '2026-01-05 00:00:00',
+    null,
+  )
   db.close()
 }
 
@@ -174,7 +192,7 @@ describe('iPhone export import', () => {
     expect(report.applied).toBe(false)
     expect(report.tables.transactions).toMatchObject({
       inserted: 1,
-      updated: 1,
+      updated: 2,
       unchanged: 1,
       skipped: 1,
     })
@@ -198,6 +216,11 @@ describe('iPhone export import', () => {
     // Bank identity is never rewritten from the phone.
     expect(edited?.source).toBe('enable_banking')
     expect(edited?.external_id).toBe('ref-1')
+  })
+
+  it('carries a deletion that left updated_at untouched', async () => {
+    await importLedgerMutation(drizzle(pg) as never, ledger(), true)
+    expect((await tx(TX_GONE))?.deleted_at).not.toBeNull()
   })
 
   it('reports a row the server holds under another id instead of failing', async () => {
