@@ -628,11 +628,11 @@ struct EditorialActivity: View {
     @ViewBuilder
     private var selectionBar: some View {
         if let picked = selection {
-            let shown = days.flatMap { $0.rows }
-            // Ce qui est À L'ÉCRAN, pas tout ce qui est chargé : « Tout »
-            // ramasserait sinon les lignes repliées dans les volets du haut —
-            // à venir, en plusieurs fois — qu'on ne voit pas et qu'on ne
-            // pensait pas cocher.
+            // Ce qui est À L'ÉCRAN, pas tout ce qui est chargé — voir
+            // `selectable`. Les journées PLUS les volets ouverts : « Valider »
+            // ne lisait que les journées, donc cocher cinq lignes de la file à
+            // vérifier donnait un bouton qui n'avait rien à valider.
+            let shown = selectable
             let all = shown.map(\.id)
             /*
              * On ne valide que ce qui attend de l'être.
@@ -917,7 +917,7 @@ struct EditorialActivity: View {
                             // Pas de filet sous l'en-tête : il déborde de la
                             // pastille des deux côtés et la trahit.
                             if index > 0 { EdRule() }
-                            Button { edOpen { detail = tx } } label: { row(tx) }
+                            Button { tap(tx) } label: { row(tx) }
                                 .buttonStyle(.edPress)
                                 .transactionMenu(
                                     tx, t: t, locale: locale, currency: currency,
@@ -1004,7 +1004,7 @@ struct EditorialActivity: View {
                     ) {
                         ForEach(Array(pending.enumerated()), id: \.element.id) { index, tx in
                             if index > 0 { EdRule() }
-                            Button { edOpen { detail = tx } } label: { row(tx) }
+                            Button { tap(tx) } label: { row(tx) }
                                 .buttonStyle(.edPress)
                                 .transactionMenu(
                                     tx, t: t, locale: locale, currency: currency,
@@ -1152,20 +1152,49 @@ struct EditorialActivity: View {
 
     // MARK: Les lignes
 
+    /*
+     * Une ligne cochable se coche, où qu'elle soit posée.
+     *
+     * Ce geste n'existait que dans `rows`, la liste des journées. Les volets
+     * du haut — à venir, à vérifier — dessinaient pourtant la pastille dès
+     * qu'on entrait en sélection, puisque c'est `row` qui la dessine, et leur
+     * appui ouvrait la fiche : l'écran promettait de cocher et faisait
+     * l'inverse. La file à vérifier est justement le seul endroit où cocher
+     * en série sert à quelque chose.
+     *
+     * L'action vit donc ici, une fois, et les trois listes l'appellent.
+     */
+    private func tap(_ tx: Transaction) {
+        guard selection != nil else { return edOpen { detail = tx } }
+        UISelectionFeedbackGenerator().selectionChanged()
+        withAnimation(.snappy(duration: 0.18)) {
+            if selection?.contains(tx.id) == true {
+                selection?.remove(tx.id)
+            } else {
+                selection?.insert(tx.id)
+            }
+        }
+    }
+
+    /*
+     * Ce qui est cochable : ce qu'on VOIT.
+     *
+     * « Tout » ne doit pas ramasser les lignes repliées dans un volet fermé,
+     * qu'on ne voit pas et qu'on ne pensait pas cocher — c'était la raison
+     * de n'écouter que les journées. Mais un volet OUVERT est à l'écran, et
+     * ses lignes sont de la même nature que les autres. L'état du volet est
+     * donc le critère, pas la liste d'où la ligne vient.
+     */
+    private var selectable: [Transaction] {
+        days.flatMap(\.rows)
+            + (upcomingOpen ? upcoming : [])
+            + (reviewOpen ? pending : [])
+    }
+
     private func rows(_ list: [Transaction]) -> some View {
         ForEach(list) { tx in
             EdRule()
-            Button {
-                guard selection != nil else { return edOpen { detail = tx } }
-                UISelectionFeedbackGenerator().selectionChanged()
-                withAnimation(.snappy(duration: 0.18)) {
-                    if selection?.contains(tx.id) == true {
-                        selection?.remove(tx.id)
-                    } else {
-                        selection?.insert(tx.id)
-                    }
-                }
-            } label: { row(tx) }
+            Button { tap(tx) } label: { row(tx) }
                 .buttonStyle(.edPress)
                 .transactionMenu(
                     tx, t: t, locale: locale, currency: currency,
