@@ -1,17 +1,19 @@
-import { count, eq, isNull } from 'drizzle-orm'
 import { BuildInfo } from '@florin/core/components/settings/build-info'
 import { ExportButton } from '@florin/core/components/settings/export-button'
+import { ImportLedgerButton } from '@florin/core/components/settings/import-ledger-button'
 import { SyncLogCard } from '@florin/core/components/settings/sync-log-card'
 import { Card, CardContent, CardHeader, CardTitle } from '@florin/core/components/ui/card'
-import pkg from '../../../../package.json'
+import { count, eq, isNull } from 'drizzle-orm'
 import { db } from '@/db/client'
 import { accounts, bankConnections, categories, transactions } from '@/db/schema'
 import { getCurrencyConfig, getServerT } from '@/lib/locale'
 import { exportAllData } from '@/server/actions/export'
+import { importIosLedger } from '@/server/actions/import'
 import { auth } from '@/server/auth'
 import { isEnableBankingConfigured } from '@/server/banking/enable-banking'
 import { listSyncLogRuns } from '@/server/banking/sync-log'
 import { env } from '@/server/env'
+import pkg from '../../../../package.json'
 
 interface Stat {
   label: string
@@ -124,6 +126,13 @@ export default async function SettingsPage() {
                 'Tip: schedule pg_dump separately for backups that include indexes + history.',
               )}
             </p>
+            <p className="border-t border-border/40 pt-3 text-muted-foreground">
+              {t(
+                'settings.importHint',
+                'Merge an export from the Florin iPhone app (on the phone: Settings → Backup → Export a copy). Only what the server is missing or what changed on the phone since is written; you see the result before anything is saved.',
+              )}
+            </p>
+            <ImportLedgerButton onImport={importIosLedger} />
           </CardContent>
         </Card>
 

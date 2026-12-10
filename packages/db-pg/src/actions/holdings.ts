@@ -217,7 +217,9 @@ export async function applyHoldingQuoteMutation(
   if (!existing) return null
   await db
     .update(holdings)
-    .set({ lastPrice: String(price), lastPriceAt: new Date(fetchedAtIso), updatedAt: new Date() })
+    // lastPriceAt dates the quote; updatedAt stays the last *edit*, which is
+    // what a phone-export import compares against.
+    .set({ lastPrice: String(price), lastPriceAt: new Date(fetchedAtIso) })
     .where(eq(holdings.id, holdingId))
   return existing.accountId
 }

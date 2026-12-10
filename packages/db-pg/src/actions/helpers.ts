@@ -81,7 +81,8 @@ export async function recomputeMarketValue(db: PgDB, accountId: string): Promise
         WHERE ${holdings.accountId} = ${accountId}
           AND ${holdings.currency} = 'EUR'
       ), 0)::numeric`,
-      updatedAt: new Date(),
+      // No updatedAt: a market value is derived, not an edit. Bumping it made
+      // every price refresh look newer than a phone export's real changes.
     })
     .where(eq(accounts.id, accountId))
 }
