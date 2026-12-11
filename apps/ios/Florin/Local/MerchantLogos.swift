@@ -112,6 +112,14 @@ final class MerchantLogos: ObservableObject {
         located(key)?.mark
     }
 
+    /// La clé qui PORTE la marque montrée pour celle-ci : la sienne, ou celle
+    /// dont elle hérite — voir `located`. L'image, elle, ne se lit que sous sa
+    /// propre clé : la demander sous la clé héritière rendait `nil` alors que
+    /// la ligne affichait bien la photo.
+    func markKey(forKey key: String) -> String? {
+        located(key)?.key
+    }
+
     /*
      * La marque de ce marchand — la sienne d'abord, celle de son nom ensuite.
      *
