@@ -1061,6 +1061,63 @@ enum LocalWallet {
 
     /// A bank row that already replaced an earlier payment is not free to
     /// replace another.
+    /*
+     * Le nom de la boutique, rendu à la tape qui l'a déclenchée.
+     *
+     * Le pont entre les deux libellés d'un même commerce n'allait que dans un
+     * sens. La tape porte ce que la caisse dicte — « Au Bon Pain Rive Est » —
+     * et le relevé ce que la société encaisse — « ACHAT CB SOC BOULANG ».
+     * Nommer la ligne du relevé « Au Bon Pain » valait pour tout l'historique
+     * de ce côté-là, et pour rien du tout de l'autre : la tape suivante au
+     * même comptoir réaffichait le libellé de la caisse, et celle d'après
+     * aussi, indéfiniment. Le nom était donné, l'écran ne le montrait pas.
+     *
+     * Or la fusion est précisément la preuve qui manquait : ces deux libellés
+     * désignent le même achat, donc le même commerce. Le nom traverse donc
+     * dans les deux sens — mais seulement vers une clé qui n'a PAS de nom à
+     * elle, parce qu'un nom donné est une décision et ne s'écrase pas.
+     *
+     * Avec une réserve, et elle est grosse. Un encaisseur comptabilise pour
+     * tout le monde sous son nom à lui : « ACHAT CB PAYPAL .Paieme » a avalé,
+     * sur ce grand livre, six tapes de six marchands différents. Prêter son
+     * nom aux six les baptiserait tous du nom du rail — et un nom faux ne se
+     * voit pas. Un libellé de rail ne prête donc son nom que s'il partage un
+     * vrai mot avec la tape : c'est ce qui distingue « SumUp *PASTA E BASTA »,
+     * qui nomme la pizzeria à travers le rail, de « PAYPAL .Paieme », qui ne
+     * nomme que le rail. Le mot du rail lui-même ne compte pas, sinon toute
+     * tape passant par PayPal se reconnaîtrait dans PayPal.
+     */
+    private static func lendBankName(
+        _ store: LocalStore, tapKey: String, bankKey: String, bank: String
+    ) throws {
+        let own = (try? store.database.scalar(
+            "SELECT display_name FROM payee_aliases WHERE match_key = ?", [.text(tapKey)]
+        )?.string) ?? nil
+        guard own == nil else { return }
+        let given = (try? store.database.scalar(
+            "SELECT display_name FROM payee_aliases WHERE match_key = ?", [.text(bankKey)]
+        )?.string) ?? nil
+        guard let given, !given.isEmpty else { return }
+        guard !KnownMerchants.namesARail(bank) || namesTheSameShop(tapKey, bankKey) else { return }
+        try store.database.run(
+            """
+            INSERT INTO payee_aliases (id, match_key, display_name) VALUES (?, ?, ?)
+            ON CONFLICT(match_key) DO NOTHING
+            """,
+            [.text(UUID().uuidString), .text(tapKey), .text(given)]
+        )
+    }
+
+    /// Un mot plein que les deux libellés ont en commun, le nom du rail mis à
+    /// part — voir `lendBankName`.
+    static func namesTheSameShop(_ a: String, _ b: String) -> Bool {
+        func words(_ key: String) -> Set<String> {
+            Set(KnownMerchants.normalize(key).split(separator: " ").map(String.init))
+                .filter { $0.count >= 4 && !KnownMerchants.namesARail($0) }
+        }
+        return !words(a).isDisjoint(with: words(b))
+    }
+
     /// Le nom et la vignette d'une tape, posés sur la clé de la ligne que la
     /// banque vient d'écrire. Voir l'appel, dans `settle`.
     /// `true` quand la clé de la banque porte désormais le nom de la tape —
@@ -1069,6 +1126,7 @@ enum LocalWallet {
     private static func adoptIdentity(_ store: LocalStore, tap: String, bank: String) throws -> Bool {
         let tapKey = MerchantNames.key(tap), bankKey = MerchantNames.key(bank)
         guard !tapKey.isEmpty, !bankKey.isEmpty, tapKey != bankKey else { return true }
+        try lendBankName(store, tapKey: tapKey, bankKey: bankKey, bank: bank)
         // Le nom montré pour la tape : son renommage s'il en a un, sinon ce
         // qui a été tapé — c'est déjà un nom, pas une ligne de relevé.
         let shown = (try? store.database.scalar(

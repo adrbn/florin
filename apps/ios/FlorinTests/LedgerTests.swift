@@ -3262,6 +3262,110 @@ struct WalletPaymentTests {
      * Ce test est ce qui tient la distinction. Le même montant, le même
      * écart de trois jours que le virement muet qui, lui, doit passer.
      */
+    /*
+     * Le nom donné d'un côté se voit de l'autre.
+     *
+     * Le relevé nomme la société, la caisse nomme la boutique : deux libellés
+     * pour un comptoir. Nommer celui du relevé ne valait que là, donc la tape
+     * suivante réaffichait le libellé de la caisse — indéfiniment.
+     */
+    @Test("la tape prend le nom donné à la ligne de la banque")
+    func theTapTakesTheBankName() throws {
+        let (store, checking, _) = try ledger()
+        let label = "ACHAT CB SOC BOULANG   16.09.26 EUR          6,50 CARTE NO  469 OC"
+        try store.database.run(
+            "INSERT INTO payee_aliases (id, match_key, display_name) VALUES (?, ?, ?)",
+            [.text(UUID().uuidString), .text(MerchantNames.key(label)), .text("Au Bon Pain")]
+        )
+        try LocalWallet.record(
+            store: store, amountText: "6,50", merchant: "Au Bon Pain Rive Est",
+            card: nil, accountId: checking, on: day("2026-09-16")
+        )
+        _ = try bankRow(store, checking, "2026-09-16", -6.5, label: label)
+
+        #expect(try LocalWallet.settle(store: store) == 1)
+        #expect(try store.database.scalar(
+            "SELECT display_name FROM payee_aliases WHERE match_key = ?",
+            [.text(MerchantNames.key("Au Bon Pain Rive Est"))]
+        )?.string == "Au Bon Pain")
+    }
+
+    /// Un nom déjà donné est une décision : il ne se laisse pas remplacer.
+    @Test("un nom déjà donné à la tape tient devant celui de la banque")
+    func anOwnNameOutranksTheBankName() throws {
+        let (store, checking, _) = try ledger()
+        let label = "ACHAT CB SOC BOULANG   16.09.26 EUR          6,50 CARTE NO  469 OC"
+        for (key, name) in [(MerchantNames.key(label), "Au Bon Pain"),
+                            (MerchantNames.key("Au Bon Pain Rive Est"), "Le Fournil")] {
+            try store.database.run(
+                "INSERT INTO payee_aliases (id, match_key, display_name) VALUES (?, ?, ?)",
+                [.text(UUID().uuidString), .text(key), .text(name)]
+            )
+        }
+        try LocalWallet.record(
+            store: store, amountText: "6,50", merchant: "Au Bon Pain Rive Est",
+            card: nil, accountId: checking, on: day("2026-09-16")
+        )
+        _ = try bankRow(store, checking, "2026-09-16", -6.5, label: label)
+
+        #expect(try LocalWallet.settle(store: store) == 1)
+        #expect(try store.database.scalar(
+            "SELECT display_name FROM payee_aliases WHERE match_key = ?",
+            [.text(MerchantNames.key("Au Bon Pain Rive Est"))]
+        )?.string == "Le Fournil")
+    }
+
+    /*
+     * Un encaisseur ne prête pas son nom aux boutiques qu'il encaisse.
+     *
+     * Le même libellé de rail avale, sur un vrai grand livre, les tapes de six
+     * marchands sans rapport : son nom vaudrait pour les six.
+     */
+    @Test("le nom d'un rail ne descend pas sur la tape qu'il a avalée")
+    func aRailDoesNotLendItsName() throws {
+        let (store, checking, _) = try ledger()
+        let label = "ACHAT CB PAYPAL .Paieme 16.09.26 CARTE NUMERO 469 OC"
+        try store.database.run(
+            "INSERT INTO payee_aliases (id, match_key, display_name) VALUES (?, ?, ?)",
+            [.text(UUID().uuidString), .text(MerchantNames.key(label)),
+             .text("Paiement en 4 fois")]
+        )
+        try LocalWallet.record(
+            store: store, amountText: "6,50", merchant: "Jeu Vidéo Boutique",
+            card: nil, accountId: checking, on: day("2026-09-16")
+        )
+        _ = try bankRow(store, checking, "2026-09-16", -6.5, label: label)
+
+        #expect(try LocalWallet.settle(store: store) == 1)
+        #expect(try store.database.scalar(
+            "SELECT display_name FROM payee_aliases WHERE match_key = ?",
+            [.text(MerchantNames.key("Jeu Vidéo Boutique"))]
+        )?.string == nil)
+    }
+
+    /// Mais un rail qui nomme la boutique À TRAVERS lui la nomme quand même.
+    @Test("un rail qui porte le nom de la boutique le prête")
+    func aRailThatNamesTheShopLendsIt() throws {
+        let (store, checking, _) = try ledger()
+        let label = "ACHAT CB SUMUP .PASTA E 16.09.26 CARTE NUMERO 469 OC"
+        try store.database.run(
+            "INSERT INTO payee_aliases (id, match_key, display_name) VALUES (?, ?, ?)",
+            [.text(UUID().uuidString), .text(MerchantNames.key(label)),
+             .text("Pasta e Basta")]
+        )
+        try LocalWallet.record(
+            store: store, amountText: "6,50", merchant: "SumUp *pasta e bast",
+            card: nil, accountId: checking, on: day("2026-09-16")
+        )
+        _ = try bankRow(store, checking, "2026-09-16", -6.5, label: label)
+
+        #expect(try LocalWallet.settle(store: store) == 1)
+        #expect(try store.database.scalar(
+            "SELECT display_name FROM payee_aliases WHERE match_key = ?",
+            [.text(MerchantNames.key("SumUp *pasta e bast"))]
+        )?.string == "Pasta e Basta")
+    }
+
     @Test("un achat par carte au libellé muet garde sa journée")
     func leavesAMuteCardRowAlone() throws {
         let (store, checking, _) = try ledger()
