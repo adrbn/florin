@@ -186,6 +186,20 @@ struct AmountText: View {
             .font(.system(size: size, weight: weight))
             .monospacedDigit()
             .foregroundStyle(color)
+            /*
+             * Un montant tient sur une ligne, ou il rétrécit. Il ne se coupe pas.
+             *
+             * Le chiffre héros d'une fiche choisit sa taille sur le NOMBRE de
+             * caractères — 72 pt jusqu'à neuf. Or « −122,99 € » en fait neuf
+             * et ne tient pas dans la colonne : le symbole passait seul à la
+             * ligne suivante, en 72 pt, sous le montant. Un palier calibré au
+             * caractère près est de toute façon faux dès que la langue, le
+             * corps de texte ou la largeur de l'écran changent — la seule
+             * garantie est ici, et elle vaut pour les rangées comme pour les
+             * héros : aucun montant n'a jamais de raison de se replier.
+             */
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
             .redactable(tint: color)
     }
 }
