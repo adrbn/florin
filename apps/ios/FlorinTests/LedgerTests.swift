@@ -8774,6 +8774,35 @@ struct ActivityGroupingTests {
         #expect(days[0].rows.contains { $0.payee == "Café des Sports" })
     }
 
+    /*
+     * La première échéance d'un 4x tombe le jour de l'achat.
+     *
+     * Les quatre sortaient des journées en bloc : l'achat qu'on venait de
+     * saisir disparaissait de l'écran, et le total du jour en annonçait une
+     * mensualité de moins qu'il n'en coûtait.
+     */
+    @Test("l'échéance du jour reste dans sa journée, les suivantes se replient")
+    func todaysInstalmentKeepsItsDay() {
+        func instalment(on day: Date) -> Transaction {
+            Transaction(
+                id: UUID().uuidString,
+                date: ISO8601DateFormatter().string(from: day),
+                amount: -30.75, payee: "Compagnie Exemple", memo: nil,
+                categoryName: nil, categoryEmoji: nil, accountName: "Compte courant",
+                isTransfer: false, needsReview: false, isPending: true, isScheduled: true,
+                instalmentPlanId: UUID().uuidString
+            )
+        }
+        let calendar = Calendar(identifier: .gregorian)
+        let today = instalment(on: Date())
+        let later = instalment(on: calendar.date(byAdding: .month, value: 1, to: Date())!)
+
+        #expect(today.isToCome == false)
+        #expect(later.isToCome)
+        // Et elle compte : une sortie de la journée n'est pas « attendue ».
+        #expect(today.isAwaited == false)
+    }
+
     @Test("ce qui est annoncé plus haut ne se compte pas aussi dans sa journée")
     func announcedStaysOut() {
         let folded = row("Abonnement Exemple", on: "2026-11-07")

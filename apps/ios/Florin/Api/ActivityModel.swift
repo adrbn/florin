@@ -274,7 +274,23 @@ final class ActivityModel: ObservableObject {
 
         // Une rentrée attendue, elle, garde sa journée : voir `isAwaited`.
         var announced = Set(upcoming.lazy.filter { $0.isToCome && !$0.isAwaited }.map(\.id))
-        announced.formUnion(instalments.lazy.map(\.id))
+        /*
+         * Sauf la PREMIÈRE, qui tombe le jour de l'achat.
+         *
+         * Les échéances sortaient des journées en bloc, et pour les trois
+         * suivantes c'est juste : leur date est devant, elles ouvriraient un
+         * « 12 mars » au-dessus d'aujourd'hui. La première, elle, est
+         * prélevée le jour même — l'argent part ce soir. La sortir de sa
+         * journée faisait disparaître un achat de 122,99 € de l'écran où on
+         * venait de le saisir, et laissait le total du jour en annoncer 30,75
+         * de moins qu'il n'en coûtait.
+         *
+         * C'est exactement la règle des prévisions ordinaires, une ligne plus
+         * haut : ce qui a une date encore devant se replie, ce qui est daté
+         * d'aujourd'hui reste et compte. Les échéances n'avaient pas de
+         * raison d'y échapper.
+         */
+        announced.formUnion(instalments.lazy.filter(\.isToCome).map(\.id))
         announced.formUnion(pending.lazy.map(\.id))
 
         days = ActivityModel.grouped(rows, excluding: announced)
