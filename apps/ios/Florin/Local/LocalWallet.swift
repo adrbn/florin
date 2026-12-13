@@ -1125,7 +1125,30 @@ enum LocalWallet {
     @discardableResult
     private static func adoptIdentity(_ store: LocalStore, tap: String, bank: String) throws -> Bool {
         let tapKey = MerchantNames.key(tap), bankKey = MerchantNames.key(bank)
-        guard !tapKey.isEmpty, !bankKey.isEmpty, tapKey != bankKey else { return true }
+        guard !tapKey.isEmpty else { return true }
+        /*
+         * Un libellé qui ne nomme personne n'a pas de clé — et c'est LÀ qu'il
+         * faut nommer la ligne, pas renoncer.
+         *
+         * `MerchantNames.key` rend une clé vide pour « VIREMENT INSTANTANE
+         * CREDIT » : les trois mots sont du rail, il ne reste personne.
+         * C'est voulu — une clé commune renommerait d'un coup tous les
+         * virements reçus. Mais ce code en concluait « rien à faire » et
+         * rendait `true`, donc l'appelant ne posait pas non plus le nom sur
+         * la LIGNE : le dernier recours ne se déclenchait jamais pour le seul
+         * cas où il est indispensable.
+         *
+         * Vu sur cinq versements du même payeur : les quatre dont le relevé
+         * nommait l'encaisseur (« … DE PAYPAL 1234… ») ont pris le nom de la
+         * tape ; le cinquième, muet, est resté « Instantane Credit » alors
+         * que la tape le nommait trois secondes plus tôt.
+         *
+         * Une clé vide n'est donc pas « déjà fait », c'est « impossible par
+         * l'identité » : on rend `false`, et `nameTheRow` écrit le nom sur
+         * la ligne en gardant le libellé brut dans `bank_payee`.
+         */
+        guard !bankKey.isEmpty else { return false }
+        guard tapKey != bankKey else { return true }
         try lendBankName(store, tapKey: tapKey, bankKey: bankKey, bank: bank)
         // Le nom montré pour la tape : son renommage s'il en a un, sinon ce
         // qui a été tapé — c'est déjà un nom, pas une ligne de relevé.

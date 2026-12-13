@@ -3366,6 +3366,35 @@ struct WalletPaymentTests {
         )?.string == "Pasta e Basta")
     }
 
+    /*
+     * Un versement reçu sous un libellé muet garde le nom qu'on lui a donné.
+     *
+     * Vu sur cinq versements du même payeur : les quatre dont le relevé
+     * nommait l'encaisseur ont pris le nom de la tape, le cinquième — « …
+     * CREDIT », trois mots de rail et personne dedans — est resté sous le
+     * libellé de la banque. Une clé vide n'est pas « rien à faire », c'est
+     * « l'identité ne peut pas le porter » : le nom va sur la ligne.
+     */
+    @Test("une rentrée au libellé muet prend le nom de la tape")
+    func aMuteCreditTakesTheTapName() throws {
+        let (store, checking, _) = try ledger()
+        try LocalWallet.record(
+            store: store, amountText: "9,40", merchant: "Pourboires",
+            card: nil, accountId: checking, on: day("2026-09-16")
+        )
+        let mute = try bankRow(
+            store, checking, "2026-09-16", 9.40, label: "VIREMENT INSTANTANE CREDIT"
+        )
+
+        #expect(try LocalWallet.settle(store: store) == 1)
+        let row = try store.database.query(
+            "SELECT payee, bank_payee FROM transactions WHERE id = ?", [.text(mute)]
+        ).first
+        #expect(row?.string("payee") == "Pourboires")
+        // Et rien de ce que la banque a écrit n'est perdu.
+        #expect(row?.string("bank_payee") == "VIREMENT INSTANTANE CREDIT")
+    }
+
     @Test("un achat par carte au libellé muet garde sa journée")
     func leavesAMuteCardRowAlone() throws {
         let (store, checking, _) = try ledger()
@@ -3932,7 +3961,7 @@ struct WalletPaymentTests {
     /*
      * Quand la clé de l'encaisseur refuse le nom, la LIGNE le prend.
      *
-     * Un encaissement arrive sous « VIREMENT INSTANTANE DE PAYPAL 2611… » :
+     * Un encaissement arrive sous « VIREMENT INSTANTANE DE PAYPAL 1234… » :
      * l'identité est celle de PayPal, qui porte déjà un nom valable pour tous
      * ses marchands et ne doit PAS être rebaptisée. Le nom donné à la tape
      * n'allait alors nulle part, et il fallait le réécrire à la main à chaque
