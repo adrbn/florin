@@ -667,6 +667,12 @@ enum LocalQueries {
         )
     }
 
+    /// Les remboursements attendus, quel que soit leur âge. Une attente vieille
+    /// d'un mois est loin derrière la première page de l'Activité.
+    static func readAwaitedRefunds(_ db: SQLiteDatabase) throws -> [Transaction] {
+        try readTransactions(db, where: LocalWallet.awaitingRefund, limit: 200)
+    }
+
     private static func readTransactions(
         _ db: SQLiteDatabase,
         where filter: String,

@@ -202,6 +202,16 @@ final class ActivityModel: ObservableObject {
         }
     }
     @Published private(set) var rows: [Transaction] = [] { didSet { regroup() } }
+    /*
+     * Les remboursements attendus, hors pagination.
+     *
+     * Le volet ne se nourrissait que des lignes chargées, cinquante à la
+     * fois. Une attente en retard a plus d'un mois : elle n'y était jamais,
+     * et l'accueil annonçait « 2 remboursements en retard » en menant à un
+     * volet qui ne les contenait pas. Tenus à part de `rows`, dont le compte
+     * sert de décalage à la page suivante.
+     */
+    private var awaited: [Transaction] = []
     @Published private(set) var total = 0
     /// Ce que pèsent les lignes comptées. Inconnu contre un serveur, qui ne
     /// le rend pas — voir `TransactionPage.sum`.
@@ -267,7 +277,7 @@ final class ActivityModel: ObservableObject {
      * la ligne unique et fait croire à deux mouvements.
      */
     private func regroup() {
-        upcoming = rows.filter { $0.isUpcoming && !$0.isInstalment }
+        upcoming = ActivityModel.upcoming(in: rows, awaited: awaited)
         instalments = rows.filter { $0.isScheduled && $0.isInstalment }
         pending = filter.needsReview
             ? [] : rows.filter { $0.needsReview && !$0.isUpcoming }
@@ -294,6 +304,19 @@ final class ActivityModel: ObservableObject {
         announced.formUnion(pending.lazy.map(\.id))
 
         days = ActivityModel.grouped(rows, excluding: announced)
+    }
+
+    nonisolated static func upcoming(
+        in rows: [Transaction], awaited: [Transaction]
+    ) -> [Transaction] {
+        let loaded = Set(rows.lazy.map(\.id))
+        return rows.filter { $0.isUpcoming && !$0.isInstalment }
+            + awaited.filter { !loaded.contains($0.id) }
+    }
+
+    /// Sous un filtre ou une recherche, le volet ne répond que de la page.
+    private func readAwaited() -> [Transaction] {
+        filter == TxFilter() ? (try? client.awaitedRefunds()) ?? [] : []
     }
 
     /*
@@ -345,6 +368,7 @@ final class ActivityModel: ObservableObject {
         do {
             let page = try await client.transactions(filter: filter, offset: 0)
             guard token == generation else { return }
+            awaited = readAwaited()
             rows = page.transactions
             total = page.total
             sum = page.sum
@@ -466,6 +490,7 @@ final class ActivityModel: ObservableObject {
 
     func delete(_ id: String, t: Strings) async {
         let removed = rows.first { $0.id == id }
+        awaited.removeAll { $0.id == id }
         rows.removeAll { $0.id == id }
         total = max(0, total - 1)
         do {
@@ -495,6 +520,7 @@ final class ActivityModel: ObservableObject {
         let marked = Set(ids)
         let removed = rows.filter { marked.contains($0.id) }
         withAnimation(.snappy(duration: 0.28)) {
+            awaited.removeAll { marked.contains($0.id) }
             rows.removeAll { marked.contains($0.id) }
             total = max(0, total - ids.count)
         }
@@ -523,7 +549,11 @@ final class ActivityModel: ObservableObject {
     /// Pull just the edited row back rather than the whole list: reloading
     /// thirty rows to reflect one category change loses the scroll position.
     private func refreshRow(_ id: String) async {
-        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = rows.firstIndex(where: { $0.id == id }) else {
+            awaited = readAwaited()
+            regroup()
+            return
+        }
         do {
             var single = filter
             single.search = ""

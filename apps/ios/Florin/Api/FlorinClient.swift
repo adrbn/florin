@@ -152,6 +152,13 @@ struct FlorinClient: Sendable {
         return try LocalInstalments.schedules(try localStore().database)
     }
 
+    /// Les remboursements attendus. Vide contre un serveur, qui n'a pas la
+    /// notion « en prévision ».
+    func awaitedRefunds() throws -> [Transaction] {
+        guard isLocal else { return [] }
+        return try LocalQueries.readAwaitedRefunds(try localStore().database)
+    }
+
     struct SyncResult: Decodable, Sendable {
         let ok: Bool
         let connectionsSynced: Int

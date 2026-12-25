@@ -4295,6 +4295,12 @@ struct WalletPaymentTests {
         #expect(try live(store, source: LocalWallet.source) == 1)
         // Et elle se signale : un mois sans rien, c'est une question.
         #expect(try LocalWallet.lateRefundCount(store.database) == 1)
+        // Et le volet que le badge ouvre la contient, même hors de la page
+        // chargée — une seule fois quand elle y est.
+        let awaited = try LocalQueries.readAwaitedRefunds(store.database)
+        #expect(awaited.count == 1)
+        #expect(ActivityModel.upcoming(in: [], awaited: awaited).map(\.id) == awaited.map(\.id))
+        #expect(ActivityModel.upcoming(in: awaited, awaited: awaited).count == 1)
 
         // La tape du même jour, elle, s'en va : le délai court n'a pas bougé.
         try LocalWallet.record(

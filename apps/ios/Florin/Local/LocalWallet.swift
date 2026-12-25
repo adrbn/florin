@@ -873,19 +873,25 @@ enum LocalWallet {
      */
     static let lateRefundGrace: Double = 30
 
+    /// Une rentrée attendue que la banque n'a pas encore passée. Écrit une
+    /// fois : le badge de l'accueil compte ces lignes et le volet « en
+    /// prévision » les montre, et deux critères finiraient par diverger.
+    /// Rendu sur-le-champ, on éteint « en prévision » : une ligne reçue
+    /// n'attend plus.
+    static let awaitingRefund = """
+        t.source = '\(source)' AND t.deleted_at IS NULL AND t.amount > 0
+        AND t.merge_suggested_tx_id IS NULL AND t.is_pending = 1
+        """
+
     /// Ce qui attend depuis plus d'un mois, et que personne n'a réclamé.
     static func lateRefundCount(_ db: SQLiteDatabase) throws -> Int {
         try db.scalar(
             """
-            SELECT count(*) FROM transactions
-            WHERE source = ? AND deleted_at IS NULL AND amount > 0
-              AND merge_suggested_tx_id IS NULL
-              -- Et qui attend ENCORE : rendu sur-le-champ, on éteint « en
-              -- prévision », et une ligne reçue n'est pas en retard.
-              AND is_pending = 1
-              AND julianday(substr(occurred_at, 1, 10)) <= julianday('now') - ?
+            SELECT count(*) FROM transactions t
+            WHERE \(awaitingRefund)
+              AND julianday(substr(t.occurred_at, 1, 10)) <= julianday('now') - ?
             """,
-            [.text(source), .real(lateRefundGrace)]
+            [.real(lateRefundGrace)]
         )?.int ?? 0
     }
 

@@ -65,11 +65,13 @@ struct EditorialActivity: View {
         overview: OverviewModel,
         onOpenSettings: @escaping () -> Void = {},
         startNeedsReview: Bool = false,
+        startUpcoming: Bool = false,
         chrome: ChromeState
     ) {
         self.overview = overview
         self.onOpenSettings = onOpenSettings
         self.startNeedsReview = startNeedsReview
+        _upcomingOpen = State(initialValue: startUpcoming)
         self.chrome = chrome
         _model = StateObject(wrappedValue: ActivityModel(base: overview.base))
     }

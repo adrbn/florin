@@ -751,7 +751,7 @@ struct MainTabs: View {
                                 route(to: .activity, path: TabRoute.activity.rootPath + "?needsReview")
                             },
                             onOpenUpcoming: {
-                                route(to: .activity, path: TabRoute.activity.rootPath)
+                                route(to: .activity, path: TabRoute.activity.rootPath + "?upcoming")
                             },
                             chrome: chrome
                         )
@@ -797,6 +797,7 @@ struct MainTabs: View {
                             overview: model,
                             onOpenSettings: openSettings,
                             startNeedsReview: paths[.activity]?.contains("needsReview") == true,
+                            startUpcoming: paths[.activity]?.contains("upcoming") == true,
                             chrome: chrome
                         )
                     } else {
