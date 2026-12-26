@@ -211,6 +211,12 @@ struct EditorialHome: View {
                         .edEnter()
                         .padding(.bottom, 44)
 
+                    if let pace = data.purchasePace, LocalPace.isShown {
+                        EdPace(data: data, pace: pace)
+                            .edEnter()
+                            .padding(.bottom, 44)
+                    }
+
                     EdMonthEnd(data: data)
                         .edEnter()
                         .padding(.bottom, 44)

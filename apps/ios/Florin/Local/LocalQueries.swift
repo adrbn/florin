@@ -50,6 +50,11 @@ enum LocalQueries {
          */
         let monthAgo = try Self.netMonthAgo(db, currentNet: gross - liability)
 
+        // Le rythme réutilise les revenus et les charges déjà établis ici :
+        // deux dérivations du salaire feraient deux vérités, et celle-ci a
+        // déjà coûté un correctif (voir `leftToSpend`).
+        let lts = try leftToSpend(db)
+
         return Overview(
             generatedAt: ISO8601DateFormatter().string(from: Date()),
             locale: short,
@@ -80,7 +85,8 @@ enum LocalQueries {
             series: curves.net,
             grossSeries: curves.gross,
             netSeries: curves.net,
-            leftToSpend: try leftToSpend(db),
+            leftToSpend: lts,
+            purchasePace: try? LocalPace.thisMonth(db, lts: lts),
             burnThisMonth: try burn(db, monthsBack: 0),
             burnAvg6: try burnAverage(db, months: 6),
             savings: try savingsRates(db),
@@ -659,6 +665,12 @@ enum LocalQueries {
                 """,
             limit: limit
         )
+    }
+
+    /// Les remboursements attendus, quel que soit leur âge. Une attente vieille
+    /// d'un mois est loin derrière la première page de l'Activité.
+    static func readAwaitedRefunds(_ db: SQLiteDatabase) throws -> [Transaction] {
+        try readTransactions(db, where: LocalWallet.awaitingRefund, limit: 200)
     }
 
     private static func readTransactions(

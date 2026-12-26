@@ -1134,6 +1134,13 @@ struct AddTransactionSheet: View {
                         guard let picked else { return }
                         categoryId = categories.first { $0.name == picked.category }?.id ?? categoryId
                         guessedCategory = false
+                        // Et son nom, pour la même raison que sa catégorie :
+                        // un remboursement vient de qui a été payé. Le bouton
+                        // restait éteint sur la seule question à laquelle on
+                        // venait de répondre.
+                        if payee.trimmingCharacters(in: .whitespaces).isEmpty {
+                            payee = picked.payee
+                        }
                     }
                 )
             }

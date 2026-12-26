@@ -51,6 +51,23 @@ struct MerchantNameSheet: View {
 
     private let existing: String?
     private let existingMark: MerchantLogos.Mark?
+    /*
+     * La marque montrée est-elle celle d'un AUTRE libellé ?
+     *
+     * Deux libellés du même commerce se lisent l'un l'autre : la tape hérite
+     * de la tête posée sur la ligne du relevé, et rien n'est recopié — le
+     * lien se relit à chaque affichage. La feuille, elle, préremplissait le
+     * site et l'emoji avec ces valeurs héritées, et `retryable` suffisait à
+     * les RÉÉCRIRE sous la clé d'ici au premier enregistrement, fût-ce pour
+     * un simple renommage. La copie était partielle — la photo ne suit pas,
+     * elle se lit sous la clé qui la porte — et la copie, étant exacte,
+     * passait devant l'originale : la boutique perdait son logo pour l'emoji,
+     * le jour où on lui donnait son nom.
+     *
+     * Une marque héritée ne se réécrit donc pas toute seule. Et si on la
+     * modifie vraiment, elle se matérialise ENTIÈRE, photo comprise.
+     */
+    private let inheritedMark: Bool
 
     init(key: String, bankLabel: String, t: Strings, categoryEmoji: String? = nil,
          title: String? = nil, reach: String? = nil) {
@@ -63,13 +80,15 @@ struct MerchantNameSheet: View {
         let existing = MerchantNames.shared.name(forKey: key)
         self.existing = existing
         let mark = MerchantLogos.shared.mark(forKey: key)
+        let markKey = MerchantLogos.shared.markKey(forKey: key)
         self.existingMark = mark
+        self.inheritedMark = markKey != nil && markKey != key
         _name = State(initialValue: existing ?? "")
         _site = State(initialValue: mark?.domain ?? "")
         _emoji = State(initialValue: mark?.emoji ?? "")
         _previewSite = State(initialValue: mark?.domain)
         _picture = State(initialValue: mark?.hasPicture == true
-                         ? MerchantLogos.shared.picture(forKey: key) : nil)
+                         ? MerchantLogos.shared.picture(forKey: markKey ?? key) : nil)
     }
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -97,7 +116,9 @@ struct MerchantNameSheet: View {
      * faudrait reessayer — et « https://www.site.fr/de » se normalise en
      * « site.fr », donc l'ecran semblait ignorer une adresse differente.
      */
-    private var retryable: Bool { domain != nil && domain == existingMark?.domain }
+    private var retryable: Bool {
+        !inheritedMark && domain != nil && domain == existingMark?.domain
+    }
 
     /*
      * La phrase sous le champ dit où on en est, pas seulement ce qu'on peut.
@@ -520,6 +541,11 @@ struct MerchantNameSheet: View {
                 // `setMark` oublie l'echec retenu pour ce domaine : reecrire
                 // la meme valeur est ce qui relance la recherche d'icone.
                 try logos.setMark(key: key, domain: domain, emoji: emoji.isEmpty ? nil : emoji)
+                // Une identité héritée se matérialise entière ou pas du tout :
+                // le site et l'emoji viennent d'être posés ici, la photo les suit.
+                if inheritedMark, !pictureChanged, let picture {
+                    try logos.setPicture(key: key, image: picture)
+                }
             }
             if pictureChanged { try logos.setPicture(key: key, image: picture) }
             dismiss()

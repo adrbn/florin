@@ -22,6 +22,14 @@ struct Overview: Decodable, Sendable {
     /// Assets minus the debt *as it stood then*, not as it stands today.
     let netSeries: [PatrimonyPoint]?
     let leftToSpend: LeftToSpend
+    /*
+     * Le rythme d'achats du mois — voir `LocalPace`.
+     *
+     * Optionnel : le serveur ne le calcule pas. Absent, la carte ne
+     * s'affiche pas, plutôt que d'afficher un plafond à zéro là où
+     * personne n'a rien mesuré.
+     */
+    var purchasePace: PurchasePace?
     let burnThisMonth: Double
     let burnAvg6: Double
     let savings: SavingsRates
@@ -536,6 +544,27 @@ struct Transaction: Decodable, Sendable, Identifiable {
         if isPending, amount > 0 { return true }
         let calendar = Calendar(identifier: .gregorian)
         return calendar.startOfDay(for: day) > calendar.startOfDay(for: Date())
+    }
+
+    /*
+     * Attendue, et pourtant datée d'une journée qui existe.
+     *
+     * Une rentrée en prévision ne compte pas : rien n'a été reçu, et la
+     * journée mentirait. Mais la faire disparaître de sa journée ment aussi,
+     * à sa façon — on saisit un remboursement daté d'aujourd'hui et il
+     * s'évapore de l'écran où on vient de l'écrire, pendant que la dépense
+     * qu'il rembourse, elle, s'affiche et se compte.
+     *
+     * Elle s'assied donc dans sa journée, en gris, dite « attendue », et
+     * HORS du total : ce qui est là se lit, ce qui n'est pas arrivé ne
+     * s'additionne pas. Une date encore devant n'a pas de journée où
+     * s'asseoir — ce serait ouvrir un « 12 décembre » au-dessus
+     * d'aujourd'hui — donc celle-là reste dans son pli.
+     */
+    var isAwaited: Bool {
+        guard isPending, amount > 0 else { return false }
+        let calendar = Calendar(identifier: .gregorian)
+        return calendar.startOfDay(for: day) <= calendar.startOfDay(for: Date())
     }
 
     /*

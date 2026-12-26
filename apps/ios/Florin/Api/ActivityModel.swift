@@ -202,6 +202,16 @@ final class ActivityModel: ObservableObject {
         }
     }
     @Published private(set) var rows: [Transaction] = [] { didSet { regroup() } }
+    /*
+     * Les remboursements attendus, hors pagination.
+     *
+     * Le volet ne se nourrissait que des lignes chargées, cinquante à la
+     * fois. Une attente en retard a plus d'un mois : elle n'y était jamais,
+     * et l'accueil annonçait « 2 remboursements en retard » en menant à un
+     * volet qui ne les contenait pas. Tenus à part de `rows`, dont le compte
+     * sert de décalage à la page suivante.
+     */
+    private var awaited: [Transaction] = []
     @Published private(set) var total = 0
     /// Ce que pèsent les lignes comptées. Inconnu contre un serveur, qui ne
     /// le rend pas — voir `TransactionPage.sum`.
@@ -267,16 +277,46 @@ final class ActivityModel: ObservableObject {
      * la ligne unique et fait croire à deux mouvements.
      */
     private func regroup() {
-        upcoming = rows.filter { $0.isUpcoming && !$0.isInstalment }
+        upcoming = ActivityModel.upcoming(in: rows, awaited: awaited)
         instalments = rows.filter { $0.isScheduled && $0.isInstalment }
         pending = filter.needsReview
             ? [] : rows.filter { $0.needsReview && !$0.isUpcoming }
 
-        var announced = Set(upcoming.lazy.filter(\.isToCome).map(\.id))
-        announced.formUnion(instalments.lazy.map(\.id))
+        // Une rentrée attendue, elle, garde sa journée : voir `isAwaited`.
+        var announced = Set(upcoming.lazy.filter { $0.isToCome && !$0.isAwaited }.map(\.id))
+        /*
+         * Sauf la PREMIÈRE, qui tombe le jour de l'achat.
+         *
+         * Les échéances sortaient des journées en bloc, et pour les trois
+         * suivantes c'est juste : leur date est devant, elles ouvriraient un
+         * « 12 mars » au-dessus d'aujourd'hui. La première, elle, est
+         * prélevée le jour même — l'argent part ce soir. La sortir de sa
+         * journée faisait disparaître un achat de 122,99 € de l'écran où on
+         * venait de le saisir, et laissait le total du jour en annoncer 30,75
+         * de moins qu'il n'en coûtait.
+         *
+         * C'est exactement la règle des prévisions ordinaires, une ligne plus
+         * haut : ce qui a une date encore devant se replie, ce qui est daté
+         * d'aujourd'hui reste et compte. Les échéances n'avaient pas de
+         * raison d'y échapper.
+         */
+        announced.formUnion(instalments.lazy.filter(\.isToCome).map(\.id))
         announced.formUnion(pending.lazy.map(\.id))
 
         days = ActivityModel.grouped(rows, excluding: announced)
+    }
+
+    nonisolated static func upcoming(
+        in rows: [Transaction], awaited: [Transaction]
+    ) -> [Transaction] {
+        let loaded = Set(rows.lazy.map(\.id))
+        return rows.filter { $0.isUpcoming && !$0.isInstalment }
+            + awaited.filter { !loaded.contains($0.id) }
+    }
+
+    /// Sous un filtre ou une recherche, le volet ne répond que de la page.
+    private func readAwaited() -> [Transaction] {
+        filter == TxFilter() ? (try? client.awaitedRefunds()) ?? [] : []
     }
 
     /*
@@ -328,6 +368,7 @@ final class ActivityModel: ObservableObject {
         do {
             let page = try await client.transactions(filter: filter, offset: 0)
             guard token == generation else { return }
+            awaited = readAwaited()
             rows = page.transactions
             total = page.total
             sum = page.sum
@@ -449,6 +490,7 @@ final class ActivityModel: ObservableObject {
 
     func delete(_ id: String, t: Strings) async {
         let removed = rows.first { $0.id == id }
+        awaited.removeAll { $0.id == id }
         rows.removeAll { $0.id == id }
         total = max(0, total - 1)
         do {
@@ -478,6 +520,7 @@ final class ActivityModel: ObservableObject {
         let marked = Set(ids)
         let removed = rows.filter { marked.contains($0.id) }
         withAnimation(.snappy(duration: 0.28)) {
+            awaited.removeAll { marked.contains($0.id) }
             rows.removeAll { marked.contains($0.id) }
             total = max(0, total - ids.count)
         }
@@ -506,7 +549,11 @@ final class ActivityModel: ObservableObject {
     /// Pull just the edited row back rather than the whole list: reloading
     /// thirty rows to reflect one category change loses the scroll position.
     private func refreshRow(_ id: String) async {
-        guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = rows.firstIndex(where: { $0.id == id }) else {
+            awaited = readAwaited()
+            regroup()
+            return
+        }
         do {
             var single = filter
             single.search = ""

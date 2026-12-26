@@ -1478,6 +1478,72 @@ struct RelabelledDuplicateTests {
         #expect(live(store, on: account) == 4)
     }
 
+    @Test("un virement fusionné ne revient pas par une autre session bancaire")
+    func aMergedTransferStaysMerged() throws {
+        let (store, account) = try ledger()
+        let label = "VIREMENT INSTANTANE DE PAYPAL 26010100000000000"
+        let ghost = try row(
+            store, on: account, amount: 8.37, payee: "Boutique",
+            externalId: "uid-a:2026-08-28T00:00:00Z:8.37:VIREMENT INSTANTANE CREDIT",
+            day: "2026-08-28", bank: "VIREMENT INSTANTANE CREDIT"
+        )
+        try row(
+            store, on: account, amount: 8.37, payee: label,
+            externalId: "uid-a:2026-08-31T00:00:00Z:8.37:\(label)",
+            day: "2026-08-31", bank: label
+        )
+        #expect(try BankingSync.collapseAnnouncedTransfers(store: store) == 1)
+
+        // L'autre session rend la même ligne : elle ne rentre pas.
+        var adopted: Set<String> = []
+        var repeats: [String: Int] = [:]
+        let written = try BankingSync.insert(
+            BankTransaction(
+                transactionId: nil, entryReference: nil,
+                transactionAmount: BalancesResponse.Amount(amount: "8.37", currency: "EUR"),
+                creditDebitIndicator: "CRDT", bookingDate: "2026-08-31",
+                valueDate: nil, transactionDate: nil,
+                creditorName: nil, debtorName: label,
+                remittanceInformation: nil, status: "BOOK"
+            ),
+            store: store, accountId: account, uid: "uid-b",
+            adopted: &adopted, repeats: &repeats
+        )
+        #expect(!written)
+        #expect(live(store, on: account) == 1)
+
+        // Et celle qu'une version d'avant avait laissée rentrer s'en va.
+        try row(
+            store, on: account, amount: 8.37, payee: label,
+            externalId: "uid-b:2026-08-31T00:00:00Z:8.37:\(label)",
+            day: "2026-08-31", bank: label
+        )
+        #expect(try BankingSync.collapseReturnedDuplicates(store: store) == 1)
+        #expect(try BankingSync.collapseReturnedDuplicates(store: store) == 0)
+        let kept = try store.database.query(
+            "SELECT id, payee FROM transactions WHERE account_id = ? AND deleted_at IS NULL",
+            [.text(account)]
+        )
+        #expect(kept.map { $0.string("id") } == [ghost])
+        #expect(kept.first?.string("payee") == "Boutique")
+    }
+
+    @Test("même numéro d'opération, même prélèvement ; un créancier commun ne suffit pas")
+    func recognisesARewrittenReference() {
+        let short = "PREL DE OPERATEUR fmit-90000001"
+        #expect(BankingSync.sharesReference(
+            short, "PRELEVEMENT DE OPERATEUR REF : fmit-90000001 IDENT : IT00ZZZ0000000000000001"
+        ))
+        #expect(!BankingSync.sharesReference(
+            "OPERATEUR fmit-90000002 IT00ZZZ0000000000000001",
+            "OPERATEUR fmit-90000001 IT00ZZZ0000000000000001"
+        ))
+        #expect(!BankingSync.sharesReference(
+            "ACHAT CB CAFE 10.12.26 EUR 6,50 CARTE NO 000",
+            "ACHAT CB CAFE 11.12.26 EUR 6,50 CARTE NO 000"
+        ))
+    }
+
     @Test("une annonce arrivée après la ligne détaillée n'en efface pas le nom")
     func refusesTheWrongDirection() throws {
         let (store, account) = try ledger()
@@ -1760,6 +1826,118 @@ struct CorrectedBankRowTests {
         #expect(try BankingSync.collapseSettledDuplicates(store: store) == 1)
         #expect(try read(store, booked, "payee") == "SARL LE COMPTOIR")
     }
+
+    /// Une ligne écrite à la main : une prévision, un revenu noté d'avance.
+    @discardableResult
+    private func planned(
+        _ store: LocalStore, on account: String, amount: Double, label: String,
+        day: String, category: String? = nil
+    ) throws -> String {
+        let id = UUID().uuidString
+        try store.database.run(
+            """
+            INSERT INTO transactions
+                (id, account_id, occurred_at, amount, currency, payee, normalized_payee,
+                 source, status, needs_review, is_pending, category_id)
+            VALUES (?, ?, ?, ?, 'EUR', ?, ?, 'manual', 'cleared', 0, 0, ?)
+            """,
+            [
+                .text(id), .text(account), .text("\(day)T00:00:00Z"), .real(amount),
+                .text(label), .text(LocalLedger.normalize(label)),
+                category.map { SQLiteValue.text($0) } ?? .null,
+            ]
+        )
+        return id
+    }
+
+    /*
+     * Le centime que la banque retient.
+     *
+     * Un revenu noté 7,30 d'après le service qui paie, crédité 7,29 par la
+     * banque : le montant était exigé à l'identique, donc l'arrivée n'avait
+     * aucun candidat et s'écrivait à côté. Corriger le montant après coup ne
+     * rejoue rien — la clé bancaire existe, la recherche est court-circuitée.
+     */
+    @Test("a credit a cent short of the figure written by hand lands on it")
+    func adoptsDespiteOneCent() throws {
+        let (store, account, category) = try ledger()
+        let id = try planned(
+            store, on: account, amount: 7.30, label: "PayPal", day: "2026-09-20",
+            category: category
+        )
+
+        var adopted: Set<String> = []
+        var repeats: [String: Int] = [:]
+        let written = try BankingSync.insert(
+            booking(
+                reference: "TRX-7", amount: 7.29, day: "2026-09-20", label: "PAYPAL EUROPE"
+            ),
+            store: store, accountId: account, uid: "uid", adopted: &adopted, repeats: &repeats
+        )
+
+        #expect(!written)
+        #expect(live(store, on: account) == 1)
+        #expect(try read(store, id, "payee") == "PayPal")
+        #expect(try read(store, id, "category_id") == category)
+        #expect(try read(store, id, "external_id") == "uid:TRX-7")
+        // Et c'est le chiffre de la banque qui fait foi.
+        let amount = try store.database.scalar(
+            "SELECT amount FROM transactions WHERE id = ?", [.text(id)]
+        )?.double
+        #expect(amount == 7.29)
+    }
+
+    /// Et le libellé du rail, la veille, ne contredit pas un nom écrit à la main.
+    @Test("a credit the bank has not named yet still lands on the row that named it")
+    func adoptsAcrossADayWhenTheLabelSaysNothing() throws {
+        let (store, account, category) = try ledger()
+        let id = try planned(
+            store, on: account, amount: 7.30, label: "PayPal", day: "2026-09-20",
+            category: category
+        )
+
+        var adopted: Set<String> = []
+        var repeats: [String: Int] = [:]
+        let written = try BankingSync.insert(
+            booking(
+                reference: "TRX-8", amount: 7.29, day: "2026-09-21",
+                label: "VIREMENT INSTANTANE CREDIT"
+            ),
+            store: store, accountId: account, uid: "uid", adopted: &adopted, repeats: &repeats
+        )
+
+        #expect(!written)
+        #expect(live(store, on: account) == 1)
+        #expect(try read(store, id, "payee") == "PayPal")
+        #expect(try read(store, id, "category_id") == category)
+    }
+
+    /*
+     * Mais la banque n'arrondit pas ses propres chiffres deux fois.
+     *
+     * Le jeu d'un centime ne vaut que contre un montant écrit par une main ou
+     * par une prévision. Deux lignes bancaires à un centime l'une de l'autre
+     * sont deux opérations, et le rester est la raison d'être de la garde.
+     */
+    @Test("two bank rows a cent apart stay two rows")
+    func keepsTwoBankRowsACentApart() throws {
+        let (store, account, _) = try ledger()
+        try announced(
+            store, on: account, amount: -7.30, label: "CHEZ ROSA", day: "2026-09-20",
+            key: "uid:TRX-1"
+        )
+
+        var adopted: Set<String> = []
+        var repeats: [String: Int] = [:]
+        let written = try BankingSync.insert(
+            booking(reference: "TRX-2", amount: -7.29, day: "2026-09-20", label: "CHEZ ROSA"),
+            store: store, accountId: account, uid: "uid", adopted: &adopted, repeats: &repeats
+        )
+
+        #expect(written)
+        #expect(live(store, on: account) == 2)
+    }
+
 }
 // MARK: - Naming merchants
 
@@ -2017,6 +2195,31 @@ struct AnnouncedTests {
     @Test("an announcement stays to come on the day it is promised")
     func announcedTodayIsToCome() {
         #expect(row("FR76 1234 5678 9012 3456 7890 123 DUPONT", on: today).isToCome(among: mine))
+    }
+
+    /*
+     * Mais elle s'assied quand même dans sa journée.
+     *
+     * Hors du total, oui ; hors de l'écran, non. On saisit un remboursement
+     * daté d'aujourd'hui et il disparaissait de la journée où on venait de
+     * l'écrire, pendant que la dépense qu'il rembourse, en attente elle
+     * aussi, s'affichait et se comptait.
+     */
+    @Test("an incoming amount awaited today keeps its day")
+    func awaitedCreditKeepsItsDay() {
+        #expect(row("Boutique", on: today, pending: true, amount: 89.64).isAwaited)
+        // Une sortie en attente n'a jamais eu besoin de cette mention : elle
+        // est comptée, c'est son total qui le dit.
+        #expect(!row("Boutique", on: today, pending: true, amount: -24).isAwaited)
+        // Comptabilisée, il n'y a plus rien à attendre.
+        #expect(!row("Boutique", on: today, pending: false, amount: 89.64).isAwaited)
+    }
+
+    /// Une date encore devant n'a pas de journée où s'asseoir : l'ouvrir
+    /// mettrait un « 1er janvier 2099 » au-dessus d'aujourd'hui.
+    @Test("an incoming amount dated ahead stays folded away")
+    func awaitedTomorrowStaysFolded() {
+        #expect(!row("Boutique", on: "2099-01-01", pending: true, amount: 89.64).isAwaited)
     }
 }
 
@@ -3076,6 +3279,208 @@ struct WalletPaymentTests {
     }
 
     /*
+     * Un virement instantané est booké sous un libellé qui ne nomme personne.
+     *
+     * « VIREMENT INSTANTANE DEBIT » : ni nom, ni référence. La passe des noms
+     * ne peut rien en faire — il n'y a rien à quoi être d'accord — et la passe
+     * aveugle refusait le deuxième jour, alors qu'un Wero envoyé le 13 est
+     * booké le 16. La tape restait donc à côté du débit, et il fallait
+     * retaper le nom sur la ligne de la banque à chaque envoi.
+     */
+    @Test("une tape attend le virement instantané dont le libellé ne dit rien")
+    func settlesOntoAMuteInstantTransfer() throws {
+        let (store, checking, _) = try ledger()
+        try LocalWallet.record(
+            store: store, amountText: "10,00", merchant: "Zoé",
+            card: nil, accountId: checking, on: day("2026-09-13")
+        )
+        let mute = try bankRow(
+            store, checking, "2026-09-16", -10, label: "VIREMENT INSTANTANE DEBIT"
+        )
+
+        #expect(try LocalWallet.settle(store: store) == 1)
+        #expect(try store.database.scalar(
+            "SELECT merge_suggested_tx_id FROM transactions WHERE source = ?",
+            [.text(LocalWallet.source)]
+        )?.string == mute)
+        /*
+         * Et le nom se pose sur LA LIGNE, pas sur une clé de marchand :
+         * « virement instantane debit » n'en fait pas une, et en faire une
+         * rebaptiserait tous les virements instantanés du grand livre.
+         */
+        #expect(try store.database.scalar(
+            "SELECT payee FROM transactions WHERE id = ?", [.text(mute)]
+        )?.string == "Zoé")
+    }
+
+    /*
+     * Et « muet » ne veut pas dire « virement ».
+     *
+     * Premier correctif écrit pour le cas du dessus : élargir à sept jours
+     * tout libellé que `saysNothing` trouve muet. Rejeu sur le grand livre
+     * réel : treize lignes bancaires sur six cent huit sont muettes, et DIX
+     * sont des achats par carte dont l'enseigne est trop courte pour compter
+     * comme un mot — « ACHAT CB TAC SRL », « ACHAT CB BAR 12 ».
+     * La banque les date du jour de l'achat : la journée leur
+     * suffit, et leur accorder une semaine fait prendre à une tape le débit
+     * d'un autre achat, six jours plus loin, sans que rien ne se voie.
+     *
+     * Ce test est ce qui tient la distinction. Le même montant, le même
+     * écart de trois jours que le virement muet qui, lui, doit passer.
+     */
+    /*
+     * Le nom donné d'un côté se voit de l'autre.
+     *
+     * Le relevé nomme la société, la caisse nomme la boutique : deux libellés
+     * pour un comptoir. Nommer celui du relevé ne valait que là, donc la tape
+     * suivante réaffichait le libellé de la caisse — indéfiniment.
+     */
+    @Test("la tape prend le nom donné à la ligne de la banque")
+    func theTapTakesTheBankName() throws {
+        let (store, checking, _) = try ledger()
+        let label = "ACHAT CB SOC BOULANG   16.09.26 EUR          6,50 CARTE NO  469 OC"
+        try store.database.run(
+            "INSERT INTO payee_aliases (id, match_key, display_name) VALUES (?, ?, ?)",
+            [.text(UUID().uuidString), .text(MerchantNames.key(label)), .text("Au Bon Pain")]
+        )
+        try LocalWallet.record(
+            store: store, amountText: "6,50", merchant: "Au Bon Pain Rive Est",
+            card: nil, accountId: checking, on: day("2026-09-16")
+        )
+        _ = try bankRow(store, checking, "2026-09-16", -6.5, label: label)
+
+        #expect(try LocalWallet.settle(store: store) == 1)
+        #expect(try store.database.scalar(
+            "SELECT display_name FROM payee_aliases WHERE match_key = ?",
+            [.text(MerchantNames.key("Au Bon Pain Rive Est"))]
+        )?.string == "Au Bon Pain")
+    }
+
+    /// Un nom déjà donné est une décision : il ne se laisse pas remplacer.
+    @Test("un nom déjà donné à la tape tient devant celui de la banque")
+    func anOwnNameOutranksTheBankName() throws {
+        let (store, checking, _) = try ledger()
+        let label = "ACHAT CB SOC BOULANG   16.09.26 EUR          6,50 CARTE NO  469 OC"
+        for (key, name) in [(MerchantNames.key(label), "Au Bon Pain"),
+                            (MerchantNames.key("Au Bon Pain Rive Est"), "Le Fournil")] {
+            try store.database.run(
+                "INSERT INTO payee_aliases (id, match_key, display_name) VALUES (?, ?, ?)",
+                [.text(UUID().uuidString), .text(key), .text(name)]
+            )
+        }
+        try LocalWallet.record(
+            store: store, amountText: "6,50", merchant: "Au Bon Pain Rive Est",
+            card: nil, accountId: checking, on: day("2026-09-16")
+        )
+        _ = try bankRow(store, checking, "2026-09-16", -6.5, label: label)
+
+        #expect(try LocalWallet.settle(store: store) == 1)
+        #expect(try store.database.scalar(
+            "SELECT display_name FROM payee_aliases WHERE match_key = ?",
+            [.text(MerchantNames.key("Au Bon Pain Rive Est"))]
+        )?.string == "Le Fournil")
+    }
+
+    /*
+     * Un encaisseur ne prête pas son nom aux boutiques qu'il encaisse.
+     *
+     * Le même libellé de rail avale, sur un vrai grand livre, les tapes de six
+     * marchands sans rapport : son nom vaudrait pour les six.
+     */
+    @Test("le nom d'un rail ne descend pas sur la tape qu'il a avalée")
+    func aRailDoesNotLendItsName() throws {
+        let (store, checking, _) = try ledger()
+        let label = "ACHAT CB PAYPAL .Paieme 16.09.26 CARTE NUMERO 469 OC"
+        try store.database.run(
+            "INSERT INTO payee_aliases (id, match_key, display_name) VALUES (?, ?, ?)",
+            [.text(UUID().uuidString), .text(MerchantNames.key(label)),
+             .text("Paiement en 4 fois")]
+        )
+        try LocalWallet.record(
+            store: store, amountText: "6,50", merchant: "Jeu Vidéo Boutique",
+            card: nil, accountId: checking, on: day("2026-09-16")
+        )
+        _ = try bankRow(store, checking, "2026-09-16", -6.5, label: label)
+
+        #expect(try LocalWallet.settle(store: store) == 1)
+        #expect(try store.database.scalar(
+            "SELECT display_name FROM payee_aliases WHERE match_key = ?",
+            [.text(MerchantNames.key("Jeu Vidéo Boutique"))]
+        )?.string == nil)
+    }
+
+    /// Mais un rail qui nomme la boutique À TRAVERS lui la nomme quand même.
+    @Test("un rail qui porte le nom de la boutique le prête")
+    func aRailThatNamesTheShopLendsIt() throws {
+        let (store, checking, _) = try ledger()
+        let label = "ACHAT CB SUMUP .PASTA E 16.09.26 CARTE NUMERO 469 OC"
+        try store.database.run(
+            "INSERT INTO payee_aliases (id, match_key, display_name) VALUES (?, ?, ?)",
+            [.text(UUID().uuidString), .text(MerchantNames.key(label)),
+             .text("Pasta e Basta")]
+        )
+        try LocalWallet.record(
+            store: store, amountText: "6,50", merchant: "SumUp *pasta e bast",
+            card: nil, accountId: checking, on: day("2026-09-16")
+        )
+        _ = try bankRow(store, checking, "2026-09-16", -6.5, label: label)
+
+        #expect(try LocalWallet.settle(store: store) == 1)
+        #expect(try store.database.scalar(
+            "SELECT display_name FROM payee_aliases WHERE match_key = ?",
+            [.text(MerchantNames.key("SumUp *pasta e bast"))]
+        )?.string == "Pasta e Basta")
+    }
+
+    /*
+     * Un versement reçu sous un libellé muet garde le nom qu'on lui a donné.
+     *
+     * Vu sur cinq versements du même payeur : les quatre dont le relevé
+     * nommait l'encaisseur ont pris le nom de la tape, le cinquième — « …
+     * CREDIT », trois mots de rail et personne dedans — est resté sous le
+     * libellé de la banque. Une clé vide n'est pas « rien à faire », c'est
+     * « l'identité ne peut pas le porter » : le nom va sur la ligne.
+     */
+    @Test("une rentrée au libellé muet prend le nom de la tape")
+    func aMuteCreditTakesTheTapName() throws {
+        let (store, checking, _) = try ledger()
+        try LocalWallet.record(
+            store: store, amountText: "9,40", merchant: "Pourboires",
+            card: nil, accountId: checking, on: day("2026-09-16")
+        )
+        let mute = try bankRow(
+            store, checking, "2026-09-16", 9.40, label: "VIREMENT INSTANTANE CREDIT"
+        )
+
+        #expect(try LocalWallet.settle(store: store) == 1)
+        let row = try store.database.query(
+            "SELECT payee, bank_payee FROM transactions WHERE id = ?", [.text(mute)]
+        ).first
+        #expect(row?.string("payee") == "Pourboires")
+        // Et rien de ce que la banque a écrit n'est perdu.
+        #expect(row?.string("bank_payee") == "VIREMENT INSTANTANE CREDIT")
+    }
+
+    @Test("un achat par carte au libellé muet garde sa journée")
+    func leavesAMuteCardRowAlone() throws {
+        let (store, checking, _) = try ledger()
+        try LocalWallet.record(
+            store: store, amountText: "10,00", merchant: "Tac Srl",
+            card: nil, accountId: checking, on: day("2026-09-13")
+        )
+        _ = try bankRow(
+            store, checking, "2026-09-16", -10,
+            label: "ACHAT CB TAC SRL        16.09.26 EUR         10,00 CARTE NUMERO"
+        )
+
+        #expect(LocalWallet.isMuteTransfer("VIREMENT INSTANTANE DEBIT"))
+        #expect(!LocalWallet.isMuteTransfer(
+            "ACHAT CB TAC SRL        16.09.26 EUR         10,00 CARTE NUMERO"
+        ))
+        #expect(try LocalWallet.settle(store: store) == 0)
+    }
+
+    /*
      * A tap an earlier sync adopted is put back as settling would have left
      * it: booked, under the bank's own label.
      */
@@ -3622,7 +4027,7 @@ struct WalletPaymentTests {
     /*
      * Quand la clé de l'encaisseur refuse le nom, la LIGNE le prend.
      *
-     * Un encaissement arrive sous « VIREMENT INSTANTANE DE PAYPAL 2611… » :
+     * Un encaissement arrive sous « VIREMENT INSTANTANE DE PAYPAL 1234… » :
      * l'identité est celle de PayPal, qui porte déjà un nom valable pour tous
      * ses marchands et ne doit PAS être rebaptisée. Le nom donné à la tape
      * n'allait alors nulle part, et il fallait le réécrire à la main à chaque
@@ -3956,6 +4361,12 @@ struct WalletPaymentTests {
         #expect(try live(store, source: LocalWallet.source) == 1)
         // Et elle se signale : un mois sans rien, c'est une question.
         #expect(try LocalWallet.lateRefundCount(store.database) == 1)
+        // Et le volet que le badge ouvre la contient, même hors de la page
+        // chargée — une seule fois quand elle y est.
+        let awaited = try LocalQueries.readAwaitedRefunds(store.database)
+        #expect(awaited.count == 1)
+        #expect(ActivityModel.upcoming(in: [], awaited: awaited).map(\.id) == awaited.map(\.id))
+        #expect(ActivityModel.upcoming(in: awaited, awaited: awaited).count == 1)
 
         // La tape du même jour, elle, s'en va : le délai court n'a pas bougé.
         try LocalWallet.record(
@@ -8165,14 +8576,25 @@ struct AnnouncedNotBookedTests {
         try move(store, cash, -600, payee: "Loyer", on: dayString(daysAgo: 45))
     }
 
-    /// Une paie le 1er, des dépenses qui la mangent : le relevé monte d'un coup
-    /// puis redescend, et le dernier point dépend du jour qu'on est.
+    /*
+     * Une paie le 1er, des dépenses qui la mangent : le relevé monte d'un coup
+     * puis redescend, et le dernier point dépend du jour qu'on est.
+     *
+     * La paie ne doit PAS être mangée jusqu'au dernier euro. Les dents
+     * étaient posées tous les 30 jours et pesées, elles, par mois civil :
+     * selon la date du jour un mois attrapait quatre courses ou trois, et le
+     * mois où il en attrapait exactement quatre valait zéro net — or une
+     * prévision à pente nulle ne rend aucun point et les deux tests
+     * tombaient, quelques jours par an, sans que rien ait changé dans le
+     * code. Une paie qui laisse deux cents euros donne une pente que le
+     * calendrier ne peut pas annuler.
+     */
     private func sawtooth(_ store: LocalStore, _ cash: String) throws {
         for month in 0..<5 {
             try move(store, cash, 2_000, payee: "Paie", on: dayString(daysAgo: month * 30 + 28))
             for week in 0..<4 {
                 try move(
-                    store, cash, -500, payee: "Courses",
+                    store, cash, -450, payee: "Courses",
                     on: dayString(daysAgo: month * 30 + 28 - week * 7 - 1)
                 )
             }
@@ -8451,6 +8873,35 @@ struct ActivityGroupingTests {
         // Le plus récent en tête, quel que soit l'ordre d'arrivée.
         #expect(days[0].day > days[1].day)
         #expect(days[0].rows.contains { $0.payee == "Café des Sports" })
+    }
+
+    /*
+     * La première échéance d'un 4x tombe le jour de l'achat.
+     *
+     * Les quatre sortaient des journées en bloc : l'achat qu'on venait de
+     * saisir disparaissait de l'écran, et le total du jour en annonçait une
+     * mensualité de moins qu'il n'en coûtait.
+     */
+    @Test("l'échéance du jour reste dans sa journée, les suivantes se replient")
+    func todaysInstalmentKeepsItsDay() {
+        func instalment(on day: Date) -> Transaction {
+            Transaction(
+                id: UUID().uuidString,
+                date: ISO8601DateFormatter().string(from: day),
+                amount: -30.75, payee: "Compagnie Exemple", memo: nil,
+                categoryName: nil, categoryEmoji: nil, accountName: "Compte courant",
+                isTransfer: false, needsReview: false, isPending: true, isScheduled: true,
+                instalmentPlanId: UUID().uuidString
+            )
+        }
+        let calendar = Calendar(identifier: .gregorian)
+        let today = instalment(on: Date())
+        let later = instalment(on: calendar.date(byAdding: .month, value: 1, to: Date())!)
+
+        #expect(today.isToCome == false)
+        #expect(later.isToCome)
+        // Et elle compte : une sortie de la journée n'est pas « attendue ».
+        #expect(today.isAwaited == false)
     }
 
     @Test("ce qui est annoncé plus haut ne se compte pas aussi dans sa journée")

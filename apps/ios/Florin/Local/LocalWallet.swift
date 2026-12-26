@@ -615,7 +615,8 @@ enum LocalWallet {
                         guard namesAgree(tap, candidate.string("normalized_payee") ?? "")
                         else { continue }
                     } else if drift > 1, !forecast,
-                              !KnownMerchants.namesARail(candidate.string("payee") ?? "") {
+                              !KnownMerchants.namesARail(candidate.string("payee") ?? ""),
+                              !isMuteTransfer(candidate.string("payee") ?? "") {
                         /*
                          * L'encaisseur débite quand il veut, et sous son nom.
                          *
@@ -636,6 +637,36 @@ enum LocalWallet {
                          * les autres, sans nom pour corroborer, le même
                          * montant quelques jours plus tard reste un autre
                          * café.
+                         *
+                         * Et un VIREMENT dont le libellé ne dit rien.
+                         *
+                         * « VIREMENT INSTANTANE DEBIT » : ni nom, ni
+                         * référence, rien à quoi un nom pourrait être
+                         * d'accord. Un Wero noté à la seconde où on l'envoie
+                         * est booké un à trois jours plus tard sous ce
+                         * libellé-là — donc la passe des noms ne peut pas le
+                         * prendre, et la passe aveugle le refusait au
+                         * deuxième jour. La tape et le débit restaient côte à
+                         * côte, et il fallait retaper le nom sur la ligne, à
+                         * chaque envoi.
+                         *
+                         * `BankingSync` a déjà écrit cette leçon pour
+                         * l'adoption — un libellé qui ne dit rien ne
+                         * contredit rien — mais ce chemin-ci n'en savait
+                         * rien : les tapes sont exclues de l'adoption
+                         * exprès, c'est ici qu'elles se règlent.
+                         *
+                         * « Muet » tout court ne suffit PAS, et c'est tout
+                         * l'objet de `isMuteTransfer`. Mesuré sur un grand
+                         * livre réel : treize lignes bancaires sur six cent
+                         * huit sont muettes au sens de `saysNothing`, et dix
+                         * d'entre elles sont des achats par carte dont
+                         * l'enseigne est trop courte ou abrégée pour compter
+                         * comme un mot — « ACHAT CB TAC SRL », « ACHAT CB
+                         * BAR 12 ». Les élargir à sept jours, c'était
+                         * rouvrir exactement la faute décrite plus haut, sur
+                         * dix lignes au lieu d'une. Seules les trois qui
+                         * disent « virement » sans dire « achat » passent.
                          */
                         continue
                     }
@@ -842,19 +873,25 @@ enum LocalWallet {
      */
     static let lateRefundGrace: Double = 30
 
+    /// Une rentrée attendue que la banque n'a pas encore passée. Écrit une
+    /// fois : le badge de l'accueil compte ces lignes et le volet « en
+    /// prévision » les montre, et deux critères finiraient par diverger.
+    /// Rendu sur-le-champ, on éteint « en prévision » : une ligne reçue
+    /// n'attend plus.
+    static let awaitingRefund = """
+        t.source = '\(source)' AND t.deleted_at IS NULL AND t.amount > 0
+        AND t.merge_suggested_tx_id IS NULL AND t.is_pending = 1
+        """
+
     /// Ce qui attend depuis plus d'un mois, et que personne n'a réclamé.
     static func lateRefundCount(_ db: SQLiteDatabase) throws -> Int {
         try db.scalar(
             """
-            SELECT count(*) FROM transactions
-            WHERE source = ? AND deleted_at IS NULL AND amount > 0
-              AND merge_suggested_tx_id IS NULL
-              -- Et qui attend ENCORE : rendu sur-le-champ, on éteint « en
-              -- prévision », et une ligne reçue n'est pas en retard.
-              AND is_pending = 1
-              AND julianday(substr(occurred_at, 1, 10)) <= julianday('now') - ?
+            SELECT count(*) FROM transactions t
+            WHERE \(awaitingRefund)
+              AND julianday(substr(t.occurred_at, 1, 10)) <= julianday('now') - ?
             """,
-            [.text(source), .real(lateRefundGrace)]
+            [.real(lateRefundGrace)]
         )?.int ?? 0
     }
 
@@ -1030,6 +1067,63 @@ enum LocalWallet {
 
     /// A bank row that already replaced an earlier payment is not free to
     /// replace another.
+    /*
+     * Le nom de la boutique, rendu à la tape qui l'a déclenchée.
+     *
+     * Le pont entre les deux libellés d'un même commerce n'allait que dans un
+     * sens. La tape porte ce que la caisse dicte — « Au Bon Pain Rive Est » —
+     * et le relevé ce que la société encaisse — « ACHAT CB SOC BOULANG ».
+     * Nommer la ligne du relevé « Au Bon Pain » valait pour tout l'historique
+     * de ce côté-là, et pour rien du tout de l'autre : la tape suivante au
+     * même comptoir réaffichait le libellé de la caisse, et celle d'après
+     * aussi, indéfiniment. Le nom était donné, l'écran ne le montrait pas.
+     *
+     * Or la fusion est précisément la preuve qui manquait : ces deux libellés
+     * désignent le même achat, donc le même commerce. Le nom traverse donc
+     * dans les deux sens — mais seulement vers une clé qui n'a PAS de nom à
+     * elle, parce qu'un nom donné est une décision et ne s'écrase pas.
+     *
+     * Avec une réserve, et elle est grosse. Un encaisseur comptabilise pour
+     * tout le monde sous son nom à lui : « ACHAT CB PAYPAL .Paieme » a avalé,
+     * sur ce grand livre, six tapes de six marchands différents. Prêter son
+     * nom aux six les baptiserait tous du nom du rail — et un nom faux ne se
+     * voit pas. Un libellé de rail ne prête donc son nom que s'il partage un
+     * vrai mot avec la tape : c'est ce qui distingue « SumUp *PASTA E BASTA »,
+     * qui nomme la pizzeria à travers le rail, de « PAYPAL .Paieme », qui ne
+     * nomme que le rail. Le mot du rail lui-même ne compte pas, sinon toute
+     * tape passant par PayPal se reconnaîtrait dans PayPal.
+     */
+    private static func lendBankName(
+        _ store: LocalStore, tapKey: String, bankKey: String, bank: String
+    ) throws {
+        let own = (try? store.database.scalar(
+            "SELECT display_name FROM payee_aliases WHERE match_key = ?", [.text(tapKey)]
+        )?.string) ?? nil
+        guard own == nil else { return }
+        let given = (try? store.database.scalar(
+            "SELECT display_name FROM payee_aliases WHERE match_key = ?", [.text(bankKey)]
+        )?.string) ?? nil
+        guard let given, !given.isEmpty else { return }
+        guard !KnownMerchants.namesARail(bank) || namesTheSameShop(tapKey, bankKey) else { return }
+        try store.database.run(
+            """
+            INSERT INTO payee_aliases (id, match_key, display_name) VALUES (?, ?, ?)
+            ON CONFLICT(match_key) DO NOTHING
+            """,
+            [.text(UUID().uuidString), .text(tapKey), .text(given)]
+        )
+    }
+
+    /// Un mot plein que les deux libellés ont en commun, le nom du rail mis à
+    /// part — voir `lendBankName`.
+    static func namesTheSameShop(_ a: String, _ b: String) -> Bool {
+        func words(_ key: String) -> Set<String> {
+            Set(KnownMerchants.normalize(key).split(separator: " ").map(String.init))
+                .filter { $0.count >= 4 && !KnownMerchants.namesARail($0) }
+        }
+        return !words(a).isDisjoint(with: words(b))
+    }
+
     /// Le nom et la vignette d'une tape, posés sur la clé de la ligne que la
     /// banque vient d'écrire. Voir l'appel, dans `settle`.
     /// `true` quand la clé de la banque porte désormais le nom de la tape —
@@ -1037,7 +1131,31 @@ enum LocalWallet {
     @discardableResult
     private static func adoptIdentity(_ store: LocalStore, tap: String, bank: String) throws -> Bool {
         let tapKey = MerchantNames.key(tap), bankKey = MerchantNames.key(bank)
-        guard !tapKey.isEmpty, !bankKey.isEmpty, tapKey != bankKey else { return true }
+        guard !tapKey.isEmpty else { return true }
+        /*
+         * Un libellé qui ne nomme personne n'a pas de clé — et c'est LÀ qu'il
+         * faut nommer la ligne, pas renoncer.
+         *
+         * `MerchantNames.key` rend une clé vide pour « VIREMENT INSTANTANE
+         * CREDIT » : les trois mots sont du rail, il ne reste personne.
+         * C'est voulu — une clé commune renommerait d'un coup tous les
+         * virements reçus. Mais ce code en concluait « rien à faire » et
+         * rendait `true`, donc l'appelant ne posait pas non plus le nom sur
+         * la LIGNE : le dernier recours ne se déclenchait jamais pour le seul
+         * cas où il est indispensable.
+         *
+         * Vu sur cinq versements du même payeur : les quatre dont le relevé
+         * nommait l'encaisseur (« … DE PAYPAL 1234… ») ont pris le nom de la
+         * tape ; le cinquième, muet, est resté « Instantane Credit » alors
+         * que la tape le nommait trois secondes plus tôt.
+         *
+         * Une clé vide n'est donc pas « déjà fait », c'est « impossible par
+         * l'identité » : on rend `false`, et `nameTheRow` écrit le nom sur
+         * la ligne en gardant le libellé brut dans `bank_payee`.
+         */
+        guard !bankKey.isEmpty else { return false }
+        guard tapKey != bankKey else { return true }
+        try lendBankName(store, tapKey: tapKey, bankKey: bankKey, bank: bank)
         // Le nom montré pour la tape : son renommage s'il en a un, sinon ce
         // qui a été tapé — c'est déjà un nom, pas une ligne de relevé.
         let shown = (try? store.database.scalar(
@@ -1133,6 +1251,25 @@ enum LocalWallet {
             """,
             [.text(display), .text(LocalLedger.normalize(display)), .text(id)]
         )
+    }
+
+    /*
+     * Un virement que la banque publie sans dire de qui ni vers qui.
+     *
+     * Deux conditions, et la seconde est celle qui compte. Le libellé ne doit
+     * rien dire — `saysNothing`, les mots du rail et rien d'autre — ET il doit
+     * dire « virement ». Sans ce second mot, la famille ramasse les achats par
+     * carte dont l'enseigne ne compte pas comme un mot (trois lettres, un
+     * point, une abréviation) : ceux-là sont datés du jour de l'achat par la
+     * banque, donc la journée leur suffit, et leur accorder une semaine fait
+     * prendre à une tape le débit de quelqu'un d'autre. « achat » ou « carte »
+     * au libellé disqualifie donc, même muet.
+     */
+    static func isMuteTransfer(_ label: String) -> Bool {
+        guard LocalLedger.saysNothing(label) else { return false }
+        let words = Set(LocalLedger.normalize(label).split(separator: " "))
+        return words.contains("virement")
+            && words.isDisjoint(with: ["achat", "carte"])
     }
 
     private static func isAlreadySettling(_ store: LocalStore, _ bankId: String) -> Bool {

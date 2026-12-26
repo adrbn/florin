@@ -448,6 +448,7 @@ struct OverviewScreen: View {
                      */
                     recent(data)
                     kpis(data)
+                    if let pace = data.purchasePace, LocalPace.isShown { paceCard(pace, data) }
                     monthEnd(data)
                     accounts(data)
                     allocation(data)
@@ -885,6 +886,91 @@ struct OverviewScreen: View {
         .padding(.horizontal, Florin.gutter)
     }
 
+    /*
+     * Le rythme, en achats — voir `LocalPace` pour le pourquoi du compteur.
+     *
+     * Le gros chiffre est le nombre de fois, pas la somme : c'est la seule
+     * grandeur qui a réellement bougé, et la seule qu'on puisse arbitrer
+     * debout devant une caisse. Le montant reste dessous, en petit, parce
+     * qu'il faut pouvoir le recouper — mais il a déjà deux cartes à lui.
+     *
+     * La ligne d'épargne est en dessous et non ailleurs : c'est elle qui
+     * fixe le plafond au-dessus, et les séparer laisserait croire à deux
+     * sujets.
+     */
+    private func paceCard(_ pace: PurchasePace, _ data: Overview) -> some View {
+        section(data.t("v2.overview.pace", "Rythme d'achats")) {
+            Button { route(.activity, "/m/transactions?direction=expense&from=\(monthStart)") } label: {
+            FlorinCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("\(pace.made)")
+                            .font(.system(size: 30, weight: .light))
+                            .foregroundStyle(pace.over ? Florin.negative : Florin.text)
+                            .monospacedDigit()
+                        Text(data.t("v2.overview.paceAffordable", "sur {count} tenables",
+                                    ["count": pace.affordable]))
+                            .font(.system(size: 13))
+                            .foregroundStyle(Florin.text2)
+                        Spacer(minLength: 0)
+                    }
+                    .hiddenWhenPrivate()
+
+                    CountBar(made: pace.made, affordable: pace.affordable)
+
+                    Text(
+                        pace.over
+                            ? data.t("v2.overview.paceOver", "{count} achats de trop à ce rythme",
+                                     ["count": -pace.remaining])
+                            : data.t("v2.overview.paceLeft", "encore {count} achats",
+                                     ["count": pace.remaining])
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(pace.over ? Florin.negative.opacity(0.9) : Florin.text3)
+                    .hiddenWhenPrivate()
+
+                    if pace.hasTarget {
+                        Hairline()
+                        HStack {
+                            Text(data.t("v2.overview.paceSavings", "Épargne"))
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Florin.text2)
+                            Spacer()
+                            Text(
+                                Money.string(pace.savedSoFar, locale: data.localeTag,
+                                             currency: data.currency, decimals: false)
+                                + " / "
+                                + Money.string(pace.savingsTarget, locale: data.localeTag,
+                                               currency: data.currency, decimals: false)
+                            )
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(
+                                pace.savedSoFar >= pace.savingsTarget ? Florin.text : Florin.negative
+                            )
+                            .monospacedDigit()
+                        }
+                        .hiddenWhenPrivate()
+                    } else {
+                        /*
+                         * Sans objectif, le plafond ne vaut que l'équilibre.
+                         *
+                         * Le dire plutôt que laisser lire « tenable » comme
+                         * « compatible avec mon épargne » : à zéro d'objectif
+                         * c'est seulement « sans finir à découvert ».
+                         */
+                        Text(data.t("v2.overview.paceNoGoal",
+                                    "Aucun objectif d'épargne — réglez-le dans Réglages"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Florin.text3)
+                    }
+                }
+            }
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, Florin.gutter)
+        }
+    }
+
     private func monthEnd(_ data: Overview) -> some View {
         let lts = data.leftToSpend
         // Le mélange vit dans `MonthForecast` : l'accueil éditorial demande la
@@ -918,6 +1004,7 @@ struct OverviewScreen: View {
                     PaceBar(
                         income: lts.monthIncome,
                         fixed: fixedComponent,
+                        goal: data.purchasePace?.savingsTarget ?? 0,
                         variableSpent: max(0, lts.monthSpent - lts.monthSpentFixed),
                         elapsed: Double(lts.daysElapsed),
                         days: daysInMonth,
@@ -1289,16 +1376,63 @@ private struct ScrollReporter: ViewModifier {
 /// le 6 et la paie. Elles gardent leur place dans la piste parce qu'un mois où
 /// le loyer occupe un tiers de la barre est une information en soi ; le repère
 /// et la couleur ne portent que sur le variable.
+/*
+ * La même piste que `PaceBar`, mais graduée en achats.
+ *
+ * Le dépassement sort en bout plutôt que de saturer la barre, pour la même
+ * raison que là-bas : une piste pleine ne dit pas de combien on a débordé,
+ * et c'est précisément le nombre qu'on vient chercher.
+ */
+private struct CountBar: View {
+    let made: Int
+    let affordable: Int
+
+    var body: some View {
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let ceiling = max(1, affordable)
+            let filled = min(w, w * Double(min(made, ceiling)) / Double(ceiling))
+            let over = made > affordable
+                ? min(w * 0.3, w * Double(made - affordable) / Double(ceiling))
+                : 0
+
+            ZStack(alignment: .leading) {
+                Capsule().fill(Florin.surface2)
+                Capsule()
+                    .fill(over > 0 ? Florin.negative : Florin.accent)
+                    .frame(width: filled)
+                if over > 0 {
+                    Capsule()
+                        .fill(Florin.negative.opacity(0.35))
+                        .frame(width: over, height: 6)
+                        .offset(x: w - over)
+                }
+            }
+        }
+        .frame(height: 12)
+    }
+}
+
 private struct PaceBar: View {
     let income: Double
     let fixed: Double
+    /*
+     * L'épargne visée, réservée avant de juger le rythme.
+     *
+     * Sans elle la barre comparait la dépense au revenu entier, donc elle
+     * disait « dans les temps » à tout mois qui finit au-dessus de zéro —
+     * y compris ceux où le virement d'épargne est parti puis a été repris
+     * sur le livret. Un objectif non réservé n'est pas un objectif.
+     */
+    var goal: Double = 0
     let variableSpent: Double
     let elapsed: Double
     let days: Double
     let t: Strings
 
-    /// Ce qui reste pour le quotidien une fois les charges du mois honorées.
-    private var room: Double { max(0, income - fixed) }
+    /// Ce qui reste pour le quotidien une fois les charges du mois honorées
+    /// *et* l'épargne mise de côté.
+    private var room: Double { max(0, income - fixed - goal) }
     private var expected: Double { days > 0 ? room * min(1, elapsed / days) : 0 }
     private var ahead: Bool { variableSpent > expected }
 
