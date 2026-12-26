@@ -1478,6 +1478,72 @@ struct RelabelledDuplicateTests {
         #expect(live(store, on: account) == 4)
     }
 
+    @Test("un virement fusionné ne revient pas par une autre session bancaire")
+    func aMergedTransferStaysMerged() throws {
+        let (store, account) = try ledger()
+        let label = "VIREMENT INSTANTANE DE PAYPAL 26010100000000000"
+        let ghost = try row(
+            store, on: account, amount: 8.37, payee: "Boutique",
+            externalId: "uid-a:2026-08-28T00:00:00Z:8.37:VIREMENT INSTANTANE CREDIT",
+            day: "2026-08-28", bank: "VIREMENT INSTANTANE CREDIT"
+        )
+        try row(
+            store, on: account, amount: 8.37, payee: label,
+            externalId: "uid-a:2026-08-31T00:00:00Z:8.37:\(label)",
+            day: "2026-08-31", bank: label
+        )
+        #expect(try BankingSync.collapseAnnouncedTransfers(store: store) == 1)
+
+        // L'autre session rend la même ligne : elle ne rentre pas.
+        var adopted: Set<String> = []
+        var repeats: [String: Int] = [:]
+        let written = try BankingSync.insert(
+            BankTransaction(
+                transactionId: nil, entryReference: nil,
+                transactionAmount: BalancesResponse.Amount(amount: "8.37", currency: "EUR"),
+                creditDebitIndicator: "CRDT", bookingDate: "2026-08-31",
+                valueDate: nil, transactionDate: nil,
+                creditorName: nil, debtorName: label,
+                remittanceInformation: nil, status: "BOOK"
+            ),
+            store: store, accountId: account, uid: "uid-b",
+            adopted: &adopted, repeats: &repeats
+        )
+        #expect(!written)
+        #expect(live(store, on: account) == 1)
+
+        // Et celle qu'une version d'avant avait laissée rentrer s'en va.
+        try row(
+            store, on: account, amount: 8.37, payee: label,
+            externalId: "uid-b:2026-08-31T00:00:00Z:8.37:\(label)",
+            day: "2026-08-31", bank: label
+        )
+        #expect(try BankingSync.collapseReturnedDuplicates(store: store) == 1)
+        #expect(try BankingSync.collapseReturnedDuplicates(store: store) == 0)
+        let kept = try store.database.query(
+            "SELECT id, payee FROM transactions WHERE account_id = ? AND deleted_at IS NULL",
+            [.text(account)]
+        )
+        #expect(kept.map { $0.string("id") } == [ghost])
+        #expect(kept.first?.string("payee") == "Boutique")
+    }
+
+    @Test("même numéro d'opération, même prélèvement ; un créancier commun ne suffit pas")
+    func recognisesARewrittenReference() {
+        let short = "PREL DE OPERATEUR fmit-90000001"
+        #expect(BankingSync.sharesReference(
+            short, "PRELEVEMENT DE OPERATEUR REF : fmit-90000001 IDENT : IT00ZZZ0000000000000001"
+        ))
+        #expect(!BankingSync.sharesReference(
+            "OPERATEUR fmit-90000002 IT00ZZZ0000000000000001",
+            "OPERATEUR fmit-90000001 IT00ZZZ0000000000000001"
+        ))
+        #expect(!BankingSync.sharesReference(
+            "ACHAT CB CAFE 10.12.26 EUR 6,50 CARTE NO 000",
+            "ACHAT CB CAFE 11.12.26 EUR 6,50 CARTE NO 000"
+        ))
+    }
+
     @Test("une annonce arrivée après la ligne détaillée n'en efface pas le nom")
     func refusesTheWrongDirection() throws {
         let (store, account) = try ledger()

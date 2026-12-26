@@ -1114,6 +1114,11 @@ extension LocalStore {
                 log.notice("dropped \(announced, privacy: .public) announced transfer duplicates")
             }
 
+            let returned = try BankingSync.collapseReturnedDuplicates(store: store)
+            if returned > 0 {
+                log.notice("dropped \(returned, privacy: .public) returned duplicates")
+            }
+
             /*
              * Repayments filed before the mirror existed, given their
              * counterpart. Runs before the categoriser so a row it files this

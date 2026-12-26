@@ -637,6 +637,26 @@ enum BankingSync {
         guard already == nil else { return false }
 
         /*
+         * Une ligne effacée le reste, quelle que soit la session qui la rend.
+         *
+         * L'uid change d'une connexion à l'autre pour un même compte, et
+         * plusieurs peuvent être actives à la fois. Une ligne fusionnée ou
+         * supprimée sous l'une revenait donc sous l'autre comme une inconnue :
+         * quatre virements comptés deux fois. Les lignes vivantes, elles,
+         * passent par l'adoption plus bas, qui les met aussi à jour.
+         */
+        let buried = try store.database.scalar(
+            """
+            SELECT id FROM transactions
+            WHERE source = 'enable_banking' AND account_id = ?
+              AND deleted_at IS NOT NULL
+              AND substr(external_id, instr(external_id, ':') + 1) = ?
+            """,
+            [.text(accountId), .text(reference)]
+        )?.string
+        guard buried == nil else { return false }
+
+        /*
          * The same row may already be here under someone else's name.
          *
          * The window deliberately re-reads a few settled days, on the grounds
@@ -818,6 +838,7 @@ enum BankingSync {
              */
             if LocalLedger.saysNothing(transaction.counterparty),
                !LocalLedger.saysNothing(bankWord(row)) { return true }
+            if sharesReference(transaction.counterparty, bankWord(row)) { return true }
             let payee = LocalLedger.normalize(bankWord(row))
             guard !needle.isEmpty, !payee.isEmpty else { return false }
             return payee.contains(needle) || needle.contains(payee)
@@ -957,6 +978,20 @@ enum BankingSync {
         if OwnAccounts.named(by: existing, among: own)
             || OwnAccounts.named(by: incoming, among: own) { return true }
         return LocalLedger.namesAgree(incoming, existing, whenUnsure: true)
+    }
+
+    /// « PREL DE ILIAD fmit-90000001 », puis « PRELEVEMENT DE ILIAD REF :
+    /// fmit-90000001 IDENT : … » : le même numéro d'opération, réécrit.
+    /// Toutes les références du plus pauvre doivent être chez l'autre, sinon
+    /// un simple numéro de créancier rapprocherait deux factures.
+    static func sharesReference(_ one: String, _ other: String) -> Bool {
+        func references(_ label: String) -> Set<Substring> {
+            Set(label.split { !$0.isLetter && !$0.isNumber }
+                .filter { $0.filter(\.isNumber).count >= 8 })
+        }
+        let left = references(one), right = references(other)
+        guard !left.isEmpty, !right.isEmpty else { return false }
+        return left.isSubset(of: right) || right.isSubset(of: left)
     }
 
     private static func bankWord(_ row: SQLiteRow) -> String {
@@ -1436,5 +1471,89 @@ extension BankingSync {
             try recomputeBalanceFromOpening(store: store, accountId: account)
         }
         return collapsed
+    }
+
+    /*
+     * Les doublons déjà écrits, repris une fois pour toutes.
+     *
+     * Deux preuves seulement, jamais une ressemblance : la copie porte la clé
+     * d'une ligne que l'app avait déjà fusionnée dans une autre, ou les deux
+     * libellés portent le même numéro d'opération à trois jours près. La plus
+     * ancienne reste, avec le nom et la catégorie qu'on lui a donnés.
+     */
+    static func collapseReturnedDuplicates(store: LocalStore) throws -> Int {
+        let pairs = try store.database.query(
+            """
+            SELECT copy.id AS copy_id, kept.id AS keep_id, copy.account_id AS account_id,
+                   copy.bank_payee AS copy_label, kept.bank_payee AS keep_label, 1 AS merged
+            FROM transactions copy
+            JOIN transactions buried
+              ON buried.account_id = copy.account_id AND buried.source = copy.source
+             AND buried.deleted_at IS NOT NULL
+             AND substr(buried.external_id, instr(buried.external_id, ':'))
+                 = substr(copy.external_id, instr(copy.external_id, ':'))
+            JOIN transactions kept
+              ON kept.id = buried.merge_suggested_tx_id AND kept.id <> copy.id
+             AND kept.deleted_at IS NULL AND kept.account_id = copy.account_id
+             AND abs(kept.amount - copy.amount) < 0.005
+            WHERE copy.deleted_at IS NULL AND copy.source = 'enable_banking'
+            UNION ALL
+            SELECT copy.id, kept.id, copy.account_id, copy.bank_payee, kept.bank_payee, 0
+            FROM transactions copy
+            JOIN transactions kept
+              ON kept.account_id = copy.account_id AND kept.source = copy.source
+             AND kept.deleted_at IS NULL AND abs(kept.amount - copy.amount) < 0.005
+             AND julianday(substr(copy.occurred_at, 1, 10))
+                 - julianday(substr(kept.occurred_at, 1, 10)) BETWEEN 1 AND 3
+             AND kept.created_at < copy.created_at
+            WHERE copy.deleted_at IS NULL AND copy.source = 'enable_banking'
+              AND copy.is_pending = 0 AND kept.is_pending = 0
+            """
+        )
+        var spent: Set<String> = []
+        var touched: Set<String> = []
+        var removed = 0
+        for pair in pairs {
+            guard let copy = pair.string("copy_id"), let keep = pair.string("keep_id"),
+                  !spent.contains(copy), !spent.contains(keep),
+                  pair.int("merged") == 1 || sharesReference(
+                      pair.string("copy_label") ?? "", pair.string("keep_label") ?? ""
+                  )
+            else { continue }
+            spent.formUnion([copy, keep])
+            try store.database.run(
+                """
+                UPDATE transactions SET
+                    category_id = coalesce(category_id,
+                        (SELECT category_id FROM transactions WHERE id = ?)),
+                    reimburses_tx_id = coalesce(reimburses_tx_id,
+                        (SELECT reimburses_tx_id FROM transactions WHERE id = ?)),
+                    transfer_pair_id = coalesce(transfer_pair_id,
+                        (SELECT transfer_pair_id FROM transactions WHERE id = ?)),
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                [.text(copy), .text(copy), .text(copy), .text(keep)]
+            )
+            try store.database.run(
+                "UPDATE transactions SET reimburses_tx_id = ? WHERE reimburses_tx_id = ?",
+                [.text(keep), .text(copy)]
+            )
+            try store.database.run(
+                """
+                UPDATE transactions
+                SET deleted_at = datetime('now'), merge_suggested_tx_id = ?,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                [.text(keep), .text(copy)]
+            )
+            if let account = pair.string("account_id") { touched.insert(account) }
+            removed += 1
+        }
+        for account in touched {
+            try recomputeBalanceFromOpening(store: store, accountId: account)
+        }
+        return removed
     }
 }
