@@ -52,31 +52,17 @@ targets:
         # browser. Must match BankingFlow.redirectHost and the redirect URI
         # registered with Enable Banking.
         com.apple.developer.associated-domains:
-          # `?mode=developer` makes iOS fetch the association file straight
-          # from the domain instead of waiting on Apple's CDN, which can lag by
-          # hours after a first deploy. It only takes effect on a device with
-          # developer mode on, and is ignored in App Store builds — so it costs
-          # nothing to leave in and saves a day of wondering why nothing opens.
           - applinks:florin-cpe.pages.dev
           # `webcredentials`, not just `applinks`. ASWebAuthenticationSession's
           # https callback checks *this* service type, and says so only once it
           # has already refused: "Using HTTPS callbacks requires Associated
           # Domains using the webcredentials service type".
           #
-          # `?mode=developer` earns its place here, having been argued against
-          # above. The association file on the domain was, for weeks, Apple's
-          # own documentation template — literal `string` placeholders, not
-          # even valid JSON — so the domain declared no app at all and every
-          # bank connection was refused. Fixing the file fixed the origin and
-          # not Apple's CDN, which goes on serving the broken copy for up to a
-          # day with no public way to purge it.
-          #
-          # This tells a development build to read the domain directly and skip
-          # that cache. It needs Réglages > Développeur > Domaines associés on
-          # the device, and it is ignored outright in an App Store build, which
-          # takes the CDN path like everyone else — so it costs release
-          # nothing and buys back the day the cache would otherwise cost.
-          - webcredentials:florin-cpe.pages.dev?mode=developer
+          # Never `?mode=developer` here. A distribution build does not fall
+          # back to Apple's CDN for such an entry, it drops the entry: every
+          # TestFlight install lost its bank callback while development builds
+          # kept working. Apple's CDN serves the right file, checked 2026-12-28.
+          - webcredentials:florin-cpe.pages.dev
         # Shared with the widget, and only ever a preference: App Groups need a
         # paid team, so a sideloaded build signed with a free Apple ID has no
         # container. Nothing depends on it — the widget says "ouvrez Florin"
@@ -101,7 +87,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Florin/Info.plist
-        CURRENT_PROJECT_VERSION: 740
+        CURRENT_PROJECT_VERSION: 742
         MARKETING_VERSION: "1.3.8"
     dependencies:
       - target: FlorinWidgets
@@ -165,6 +151,6 @@ targets:
         # file and not the Local folder it lives in.
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
-        CURRENT_PROJECT_VERSION: 740
+        CURRENT_PROJECT_VERSION: 742
         MARKETING_VERSION: "1.3.8"
         INFOPLIST_KEY_CFBundleDisplayName: Florin
