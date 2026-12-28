@@ -183,12 +183,13 @@ struct EdMonthSplit: View {
 
     var body: some View {
         let lts = data.leftToSpend
-        let variable = max(0, lts.monthSpent - lts.monthSpentFixed)
+        let variable = lts.dailySpending
         let fixed = max(0, lts.monthSpentFixed)
         let rest = max(0, lts.leftToSpend)
         let total = max(lts.monthIncome > 0 ? lts.monthIncome : variable + fixed + rest, 1)
         let days = Double(lts.daysElapsed + lts.daysRemaining)
-        let budget = max(lts.expectedMonthlySpend, 1)
+        // Net comme l'encre, sinon le repère juge un mois net sur un mois brut.
+        let budget = max(lts.expectedMonthlySpend - (lts.expectedMonthlyRefunds ?? 0), 1)
         /*
          * Une charge ne s'étale pas : elle tombe.
          *

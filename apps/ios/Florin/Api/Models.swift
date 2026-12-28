@@ -109,13 +109,11 @@ struct LeftToSpend: Decodable, Sendable {
     /// then, because a payslip arriving on the 29th would otherwise make the
     /// 28th of that month look like a catastrophe.
     /// What has actually been kept this month: income minus spending NET of
-    /// reimbursements. `leftToSpend` counts gross on purpose — a refund should
-    /// not erase a purchase from a ceiling meant to restrain you — and that
-    /// same choice makes it the wrong number for saving: a month with 986 € of
-    /// reimbursements read +298 € kept where the accounts had gained 1 284 €.
+    /// reimbursements, on booked rows only — `leftToSpend` is the same figure
+    /// with the cards the bank has not booked yet taken off as well.
     /// Reimbursements already received this month — gross spending minus net.
-    /// Kept apart because a ceiling should not forgive a refunded purchase
-    /// while a margin must: the money really did come back.
+    /// Kept apart because the forecast projects gross spending and refunds
+    /// separately.
     var monthRefunds: Double?
     var savedThisMonthToDate: Double?
     var savedPrevMonthToDate: Double?
@@ -124,6 +122,12 @@ struct LeftToSpend: Decodable, Sendable {
     let dailyBudgetRemaining: Double?
     let daysElapsed: Int
     let daysRemaining: Int
+
+    /// Le quotidien du mois, net de ce qui est revenu : avec les charges et
+    /// `leftToSpend`, il retombe sur les revenus du mois.
+    var dailySpending: Double {
+        max(0, monthSpent - monthSpentFixed - (monthRefunds ?? 0))
+    }
 }
 
 struct SavingsRates: Decodable, Sendable {

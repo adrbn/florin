@@ -252,8 +252,16 @@ enum LocalQueries {
     /// Spending with reimbursements deducted, optionally cut at a day.
     ///
     /// Même règle que `sum` sur l'attente : une carte présentée est partie.
-    static func netBurn(_ db: SQLiteDatabase, month: String, upto: String?) throws -> Double {
+    ///
+    /// `includePending` ajoute les cartes en attente, comme dans `sum`, mais
+    /// jamais un crédit en attente : un remboursement espéré n'est pas reçu.
+    static func netBurn(
+        _ db: SQLiteDatabase, month: String, upto: String?, includePending: Bool = false
+    ) throws -> Double {
         let cut = upto.map { "AND substr(t.occurred_at, 1, 10) <= '\($0)'" } ?? ""
+        let settled = includePending
+            ? "(t.status = 'cleared' OR (t.status = 'scheduled' AND t.is_pending = 1 AND t.amount < 0))"
+            : "t.status = 'cleared'"
         let raw = try db.scalar(
             """
             SELECT coalesce(sum(\(netBurnCase)), 0)
@@ -261,7 +269,7 @@ enum LocalQueries {
             JOIN accounts a ON a.id = t.account_id
             LEFT JOIN categories c ON c.id = t.category_id
             LEFT JOIN category_groups g ON g.id = c.group_id
-            WHERE t.deleted_at IS NULL AND t.status = 'cleared'
+            WHERE t.deleted_at IS NULL AND \(settled)
               AND substr(t.occurred_at, 1, 10) <= date('now')
               AND substr(t.occurred_at, 1, 7) = ? \(cut)
               AND t.transfer_pair_id IS NULL AND a.is_archived = 0
@@ -1479,7 +1487,10 @@ enum LocalQueries {
         let days = calendar.range(of: .day, in: .month, for: now)?.count ?? 30
         let elapsed = calendar.component(.day, from: now)
         let remaining = max(0, days - elapsed)
-        let left = income - spent
+        // Net des remboursements reçus : sinon le mois affiche −14 € à côté
+        // d'une marge projetée de +594 €, et le rouge est faux.
+        let netWithPending = try netBurn(db, month: month, upto: nil, includePending: true)
+        let left = income - netWithPending
 
         /*
          * The same figure, one month back, cut at the same day.
@@ -1497,7 +1508,7 @@ enum LocalQueries {
          */
         let previous = try Self.savedPrevMonthToDate(db, salaryId: salary?.id)
         // Saving is income minus spending NET of reimbursements — a refund
-        // really does put money back, even though the ceiling counts gross.
+        // really does put money back.
         let netSpent = try netBurn(db, month: month, upto: nil)
         let kept = round2(income - netSpent)
 
@@ -1512,7 +1523,7 @@ enum LocalQueries {
             // months is exactly the reimbursements; the forecast projects them
             // instead of counting only the ones already banked.
             expectedMonthlyRefunds: try refundAverage(db, months: 6),
-            monthRefunds: round2(max(0, spent - netSpent)),
+            monthRefunds: round2(max(0, spent - netWithPending)),
             savedThisMonthToDate: kept,
             savedPrevMonthToDate: previous,
             leftToSpend: round2(left),

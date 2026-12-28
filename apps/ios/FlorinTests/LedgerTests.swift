@@ -3110,6 +3110,8 @@ struct PendingCountsThisMonthTests {
           VALUES ('\(account)', 'Compte courant', 'checking', 'EUR', 1000, 1000, 0);
         INSERT INTO category_groups (id, name, kind) VALUES ('\(group)', 'Revenus', 'income');
         INSERT INTO categories (id, group_id, name) VALUES ('\(salary)', '\(group)', 'Salaires');
+        INSERT INTO category_groups (id, name, kind) VALUES ('depenses', 'Envies', 'expense');
+        INSERT INTO categories (id, group_id, name) VALUES ('cadeaux', 'depenses', 'Cadeaux');
         """)
 
         func write(_ payee: String, _ amount: Double, _ dayOffset: Int, pending: Bool,
@@ -3143,6 +3145,16 @@ struct PendingCountsThisMonthTests {
         let month = try LocalQueries.leftToSpend(store.database)
         #expect(month.monthSpent == 22.50)
         #expect(month.leftToSpend == 1977.50)
+        #expect(month.monthRefunds == 0)
+
+        // Un crédit reçu revient dans le reste ; un crédit espéré, non.
+        try write("Mamie", 10, 0, pending: false, category: "cadeaux")
+        try write("Remboursement attendu", 5, 0, pending: true, category: "cadeaux")
+        let after = try LocalQueries.leftToSpend(store.database)
+        #expect(after.monthSpent == 22.50)
+        #expect(after.monthRefunds == 10)
+        #expect(after.leftToSpend == 1987.50)
+        #expect(after.dailySpending == 12.50)
     }
 }
 

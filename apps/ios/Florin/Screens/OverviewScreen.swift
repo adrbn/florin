@@ -1005,7 +1005,7 @@ struct OverviewScreen: View {
                         income: lts.monthIncome,
                         fixed: fixedComponent,
                         goal: data.purchasePace?.savingsTarget ?? 0,
-                        variableSpent: max(0, lts.monthSpent - lts.monthSpentFixed),
+                        variableSpent: lts.dailySpending,
                         elapsed: Double(lts.daysElapsed),
                         days: daysInMonth,
                         t: data.t
